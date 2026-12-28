@@ -1,0 +1,38 @@
+{
+  "name": "hexigraph",
+  "version": "0.1.0-alpha.0",
+  "private": true,
+  "description": "A Divergence combat inspector for Owlbear Rodeo",
+  "type": "module",
+  "packageManager": "pnpm@11.25.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "vite",
+    "preview": "vite preview",
+    "build": "pnpm typecheck && vite build",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint src vite.config.ts",
+    "test": "vitest run",
+    "check": "pnpm lint && pnpm test && pnpm build"
+  },
+  "dependencies": {
+    "@fontsource-variable/ibm-plex-sans": "^6.0.1",
+    "@owlbear-rodeo/sdk": "^3.1.0",
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "oxlint": "^1.99.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}
