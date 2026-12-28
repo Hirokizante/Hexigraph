@@ -1,5 +1,5 @@
 import OBR, { type Item } from '@owlbear-rodeo/sdk'
-import { inspect, writeDraft, type RecordV1, type Target } from './tokens'
+import { inspect, isVisibleCharacter, writeDraft, type RecordV1, type Target } from './tokens'
 
 async function playerRestriction(item: Item) {
   const permissions = await OBR.room.getPermissions()
@@ -35,30 +35,30 @@ async function readTarget() {
   return { id, record, gm, creator: item.createdUserId, name: item.name || 'Character', editable: !readOnlyReason, readOnlyReason }
 }
 
-export function watchSelection(show: (value: Target | string) => void) {
-  let generation = 0
-  let context = 0
+export function watchSelection(show: (value: Target | string) => void, onSceneChange: () => void) {
+  let refreshSequence = 0
+  let accessVersion = 0
   let active: Awaited<ReturnType<typeof readTarget>> | undefined
   let disposed = false
   const cleanup: Array<() => void> = []
 
   function clear(message: string) {
-    context++
-    generation++
+    accessVersion++
+    refreshSequence++
     active = undefined
     show(message)
   }
 
   async function refresh() {
-    const request = ++generation
+    const request = ++refreshSequence
     try {
       const value = await readTarget()
-      if (generation === request) {
+      if (refreshSequence === request) {
         active = value
         show(value)
       }
     } catch (error) {
-      if (generation === request) clear(error instanceof Error ? error.message : 'Unable to read the scene.')
+      if (refreshSequence === request) clear(error instanceof Error ? error.message : 'Unable to read the scene.')
     }
   }
 
@@ -68,20 +68,20 @@ export function watchSelection(show: (value: Target | string) => void) {
   }
 
   async function save(target: Target, next: RecordV1) {
-    const started = context
+    const initialAccess = accessVersion
     const current = await readTarget()
-    if (!current.editable || current.id !== target.id || started !== context) {
+    if (!current.editable || current.id !== target.id || initialAccess !== accessVersion) {
       throw new Error('Selection or permissions changed. Check the selected character.')
     }
     // Passing IDs gets a fresh draft. Reject host changes during the SDK round trip.
     await OBR.scene.items.updateItems([target.id], ([item]) => {
-      if (started !== context || item?.createdUserId !== current.creator) {
+      if (initialAccess !== accessVersion || item?.createdUserId !== current.creator) {
         throw new Error('Character or access changed. Review the selection.')
       }
       writeDraft(item, target, next)
     })
     const [saved] = await OBR.scene.items.getItems([target.id])
-    if (started !== context || inspect(saved)?.operation !== next.operation) {
+    if (initialAccess !== accessVersion || inspect(saved)?.operation !== next.operation) {
       throw new Error('Could not verify the edit. Check the token and room permissions.')
     }
   }
@@ -89,9 +89,14 @@ export function watchSelection(show: (value: Target | string) => void) {
   OBR.onReady(() => {
     if (disposed) return
     cleanup.push(
-      OBR.player.onChange(recheck),
+      OBR.player.onChange(({ selection, role }) => {
+        if (active && selection?.length === 1 && selection[0] === active.id &&
+            role === (active.gm ? 'GM' : 'PLAYER')) return
+        recheck()
+      }),
       OBR.room.onPermissionsChange(recheck),
       OBR.scene.onReadyChange(ready => {
+        onSceneChange()
         if (ready) recheck()
         else clear('Open a scene to inspect a character.')
       }),
@@ -99,7 +104,7 @@ export function watchSelection(show: (value: Target | string) => void) {
       OBR.scene.items.onChange(items => {
         if (active) {
           const item = items.find(item => item.id === active?.id)
-          if (!item?.visible || item.layer !== 'CHARACTER' || item.type !== 'IMAGE' ||
+          if (!isVisibleCharacter(item) ||
               item.createdUserId !== active.creator || (!active.gm && hasFog(items))) {
             clear('Checking visibility…')
           }
@@ -111,8 +116,8 @@ export function watchSelection(show: (value: Target | string) => void) {
   })
   function dispose() {
     disposed = true
-    generation++
-    context++
+    refreshSequence++
+    accessVersion++
     cleanup.forEach(stop => stop())
   }
   return { refresh, save, dispose }

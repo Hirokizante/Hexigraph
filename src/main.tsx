@@ -22,10 +22,7 @@ function App() {
   const watcher = useRef<ReturnType<typeof watchSelection> | null>(null)
   useEffect(() => {
     if (demo) return
-    watcher.current = watchSelection(value => {
-      if (typeof value === 'string') setUndo(undefined)
-      setView(value)
-    })
+    watcher.current = watchSelection(setView, () => setUndo(undefined))
     return watcher.current.dispose
   }, [])
 
@@ -51,7 +48,7 @@ function App() {
 
   return <main>
     <header>
-      <img src={import.meta.env.BASE_URL + "hexigraph.svg"} width="22" height="25" alt="" /> Hexigraph
+      <img src={import.meta.env.BASE_URL + 'hexigraph.svg'} width="22" height="25" alt="" /> Hexigraph
       {demo && <><span>Demo</span><button className="subtle" onClick={() => {
         setView(sample()); setError(''); setUndo(undefined)
       }}><RotateCcw /> Reset</button></>}

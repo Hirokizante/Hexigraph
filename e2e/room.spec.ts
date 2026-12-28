@@ -44,6 +44,11 @@ async function openPanel(page: Page, state = room) {
   }, state)
 }
 
+async function fillStartingVitals(page: Page) {
+  await page.getByLabel('Current HP').fill('7')
+  await page.getByLabel('Max HP').fill('30')
+}
+
 test.beforeEach(async ({ page }) => { await page.goto('./') })
 
 test('a stale player selection cannot expose a character under fog', async ({ page }) => {
@@ -59,8 +64,7 @@ test('a stale player selection cannot expose a character under fog', async ({ pa
 
 test('drawn fog blocks even an unannounced edit, and removing it restores access', async ({ page }) => {
   await openPanel(page)
-  await page.getByLabel('Current HP').fill('7')
-  await page.getByLabel('Max HP').fill('30')
+  await fillStartingVitals(page)
   await page.evaluate(() => {
     window.room.items.push({ ...window.room.items[0]!, id: 'fog', type: 'CURVE', layer: 'FOG' })
   })
@@ -89,8 +93,7 @@ test('Character Update and Owner Only explain who can edit and reject a stale su
     items[0]!.createdUserId = 'player'
     window.postMessage({ id: 'OBR_SCENE_ITEMS_EVENT_CHANGE', data: { items } })
   })
-  await page.getByLabel('Current HP').fill('7')
-  await page.getByLabel('Max HP').fill('30')
+  await fillStartingVitals(page)
   await page.evaluate(() => { window.room.permissions = [] })
   await page.getByText('Start tracking').click()
   await expect(page.getByRole('alert')).toContainText('permissions changed')
@@ -99,8 +102,7 @@ test('Character Update and Owner Only explain who can edit and reject a stale su
 
 test('a scene change during a save cancels the edit even if the next scene reuses the ID', async ({ page }) => {
   await openPanel(page)
-  await page.getByLabel('Current HP').fill('7')
-  await page.getByLabel('Max HP').fill('30')
+  await fillStartingVitals(page)
   await page.evaluate(() => {
     // Change maps while the SDK is waiting for a permission response.
     function switchMap({ data }: MessageEvent) {
@@ -121,8 +123,7 @@ test('a scene change during a save cancels the edit even if the next scene reuse
 
 test('GM setup and player edits survive movement and reopening, then disappear on hide', async ({ page }) => {
   await openPanel(page, { ...room, role: 'GM', permissions: [] })
-  await page.getByLabel('Current HP').fill('7')
-  await page.getByLabel('Max HP').fill('30')
+  await fillStartingVitals(page)
   await page.getByText('Start tracking').click()
   await expect(page.getByText('7 / 30')).toBeVisible()
 
@@ -170,8 +171,7 @@ test('GM setup and player edits survive movement and reopening, then disappear o
 
 test('an unannounced selection change cannot redirect an edit to another character', async ({ page }) => {
   await openPanel(page, { ...room, items: [token, { ...token, id: 'b', name: 'Sentry' }] })
-  await page.getByLabel('Current HP').fill('7')
-  await page.getByLabel('Max HP').fill('30')
+  await fillStartingVitals(page)
   await page.evaluate(() => { window.room.selection = ['b'] })
   await page.getByText('Start tracking').click()
   await expect(page.getByRole('alert')).toContainText('Selection')
@@ -183,4 +183,56 @@ test('an unannounced selection change cannot redirect an edit to another charact
   })
   await expect(page.getByRole('heading', { name: 'Scout' })).toBeVisible()
   await expect(page.getByText('Start tracking')).toBeVisible()
+})
+
+test('a player profile change preserves the current preview and valid undo', async ({ page }) => {
+  await openPanel(page)
+  await fillStartingVitals(page)
+  await page.getByText('Start tracking').click()
+  await page.getByLabel(/Final damage/).fill('1')
+  await page.getByText('Apply damage').click()
+  await expect(page.getByText('6 / 30')).toBeVisible()
+  await page.getByLabel(/Final damage/).fill('2')
+  await page.evaluate(() => {
+    const { selection, role } = window.room
+    const player = { id: 'player', selection, role, color: '#445566' }
+    window.postMessage({ id: 'OBR_PLAYER_EVENT_CHANGE', data: { player } })
+    const items = window.room.items
+    items[0]!.name = 'Renamed'
+    window.postMessage({ id: 'OBR_SCENE_ITEMS_EVENT_CHANGE', data: { items } })
+  })
+  await expect(page.getByRole('heading', { name: 'Renamed' })).toBeVisible()
+  await expect(page.locator('output')).toContainText('4/30 HP')
+  await page.getByText('Undo').click()
+  await expect(page.getByText('7 / 30')).toBeVisible()
+})
+
+test('reselecting a character keeps Undo only while the original edit is current', async ({ page }) => {
+  await openPanel(page, { ...room, items: [token, { ...token, id: 'b', name: 'Sentry' }] })
+  await fillStartingVitals(page)
+  await page.getByText('Start tracking').click()
+  await page.getByLabel(/Final damage/).fill('1')
+  await page.getByText('Apply damage').click()
+  await expect(page.getByText('6 / 30')).toBeVisible()
+  async function select(id: string) {
+    await page.evaluate(id => {
+      window.room.selection = [id]
+      const player = { selection: [id], role: window.room.role }
+      window.postMessage({ id: 'OBR_PLAYER_EVENT_CHANGE', data: { player } })
+    }, id)
+  }
+  await select('b')
+  await expect(page.getByRole('heading', { name: 'Sentry' })).toBeVisible()
+  await expect(page.getByText('Undo')).toHaveCount(0)
+  await select('a')
+  await expect(page.getByText('Undo')).toBeVisible()
+  await page.evaluate(() => {
+    const items = window.room.items
+    const record = items[0]!.metadata['com.hirokizante.hexigraph/combat']
+    Object.assign(record as object, { operation: 'another-edit' })
+    items[0]!.name = 'Scout after another edit'
+    window.postMessage({ id: 'OBR_SCENE_ITEMS_EVENT_CHANGE', data: { items } })
+  })
+  await expect(page.getByRole('heading', { name: 'Scout after another edit' })).toBeVisible()
+  await expect(page.getByText('Undo')).toHaveCount(0)
 })

@@ -20,8 +20,12 @@ export interface Target {
 
 type Token = Pick<Item, 'id' | 'name' | 'visible' | 'type' | 'layer' | 'metadata'>
 
+export function isVisibleCharacter(item: Token | undefined): item is Token {
+  return !!item?.visible && item.type === 'IMAGE' && item.layer === 'CHARACTER'
+}
+
 export function inspect(item: Token | undefined): RecordV1 | null {
-  if (!item?.visible || item.type !== 'IMAGE' || item.layer !== 'CHARACTER') {
+  if (!isVisibleCharacter(item)) {
     throw new Error('Select one visible character token.')
   }
   const value = item.metadata[key]
