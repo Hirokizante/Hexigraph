@@ -26,7 +26,7 @@ describe('final damage', () => {
     expect(target.wounds).toEqual(['Broken rib'])
   })
 
-  it('does not reuse spent slots or restore a downed character', () => {
+  it('does not reuse spent slots or refill HP after a direct correction to zero', () => {
     expect(damage({ ...bandit, wounds: [null] }, 7).hp).toBe(0)
     const corrected = { ...bandit, hp: 0 }
     expect(damage(corrected, 1)).toEqual(corrected)

@@ -7,7 +7,13 @@ export const statusSchema = z.strictObject({
   rounds: count.nullable(),
 })
 
-export const combatFields = {
+export const combatantKinds = ['PC', 'NPC'] as const
+export const kindRules = {
+  PC: { defaultSlots: 2, exhausted: 'Knocked Out' },
+  NPC: { defaultSlots: 0, exhausted: 'Downed' },
+}
+
+const combatFields = {
   hp: count,
   maxHp: count.min(1),
   tempHp: count,
@@ -20,13 +26,21 @@ export const combatFields = {
 
 export const combatSchema = z.strictObject({
   ...combatFields,
-  kind: z.enum(['PC', 'NPC']).nullable(),
+  kind: z.enum(combatantKinds).nullable(),
   // Each entry spends one slot. A null name means the wound is pending.
   wounds: z.array(z.string().trim().min(1).max(48).nullable()),
 }).refine(s => s.hp <= s.maxHp && s.wounds.length <= s.slots)
 
 export type Combatant = z.infer<typeof combatSchema>
 export type Status = z.infer<typeof statusSchema>
+
+export function pendingWounds(amount: number) {
+  return Array<null>(amount).fill(null)
+}
+
+export const legacyCombatSchema = z.strictObject({ ...combatFields, wounds: count })
+  .transform((state): Combatant => ({ ...state, kind: null, wounds: pendingWounds(state.wounds) }))
+  .pipe(combatSchema)
 
 export const bandit: Combatant = {
   kind: 'NPC', hp: 7, maxHp: 30, tempHp: 0, armor: 2, evasion: 12,
@@ -37,7 +51,7 @@ export const bandit: Combatant = {
 export function standing(target: Combatant) {
   if (target.hp > 0) return 'Standing'
   if (target.wounds.length < target.slots || !target.kind) return 'At zero HP'
-  return target.kind === 'PC' ? 'Knocked Out' : 'Downed'
+  return kindRules[target.kind].exhausted
 }
 
 // Final damage is already mitigated. Each full pool spent after the first
@@ -54,6 +68,6 @@ export function damage(target: Combatant, amount: number): Combatant {
     ...target,
     tempHp: target.tempHp - absorbed,
     hp: Math.max(0, remaining + spent * target.maxHp),
-    wounds: target.wounds.concat(Array<null>(spent).fill(null)),
+    wounds: target.wounds.concat(pendingWounds(spent)),
   }
 }

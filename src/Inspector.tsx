@@ -3,7 +3,10 @@ import {
   ArrowRight, Bandage, Feather, FlaskConical, HeartPulse, Minus, Pencil,
   Plus, Shield, Sword, Undo2, X,
 } from 'lucide-react'
-import { combatSchema, damage, standing, type Combatant, type Status } from './combat'
+import {
+  combatantKinds, combatSchema, damage, kindRules, pendingWounds, standing,
+  type Combatant, type Status,
+} from './combat'
 import type { Target } from './tokens'
 
 type Save = (state: Combatant) => void
@@ -65,7 +68,7 @@ function Setup({ state, save, cancel }: { state?: Combatant, save: Save, cancel:
       [field, data.get(field) === '' ? null : Number(data.get(field))]))
     const result = combatSchema.safeParse({
       ...values, kind, slots: Number(data.get('slots')),
-      wounds: state?.wounds ?? Array<null>(Number(data.get('wounds'))).fill(null),
+      wounds: state?.wounds ?? pendingWounds(Number(data.get('wounds'))),
       statuses: state?.statuses ?? [],
     })
     if (result.success) save(result.data)
@@ -75,7 +78,7 @@ function Setup({ state, save, cancel }: { state?: Combatant, save: Save, cancel:
   return <form onSubmit={submit}>
     <p>{state ? 'Set values directly without resolving damage.' : 'Set starting values for this token.'}</p>
     <div className="row modes" role="group" aria-label="Combatant type">
-      {(['PC', 'NPC'] as const).map(option =>
+      {combatantKinds.map(option =>
         <button type="button" key={option} aria-pressed={kind === option}
           onClick={() => setKind(option)}>{option}</button>)}
     </div>
@@ -87,7 +90,7 @@ function Setup({ state, save, cancel }: { state?: Combatant, save: Save, cancel:
       </label>)}
       <label>Wound slots
         <input type="number" name="slots" required min={0} max={9999}
-          value={slots ?? (kind === 'PC' ? '2' : '0')} onChange={event => setSlots(event.target.value)} />
+          value={slots ?? (kind ? kindRules[kind].defaultSlots : '')} onChange={event => setSlots(event.target.value)} />
       </label>
       {!state && <label>Mortal Wounds<input type="number" name="wounds" required min={0} max={9999} defaultValue={0} /></label>}
     </div>
@@ -136,9 +139,14 @@ function Wounds({ state, save, editable }: { state: Combatant, save: Save, edita
   const [editing, setEditing] = useState<number>()
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
-    const wounds = [...state.wounds]
     if (editing === undefined) return
-    wounds[editing] = String(new FormData(event.currentTarget).get('name')).trim() || null
+    const name = String(new FormData(event.currentTarget).get('name')).trim() || null
+    if (state.wounds[editing] === name) {
+      setEditing(undefined)
+      return
+    }
+    const wounds = [...state.wounds]
+    wounds[editing] = name
     save({ ...state, wounds })
   }
 

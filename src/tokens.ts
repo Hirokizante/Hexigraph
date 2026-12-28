@@ -1,6 +1,6 @@
 import type { Item } from '@owlbear-rodeo/sdk'
 import { z } from 'zod'
-import { combatFields, combatSchema, type Combatant } from './combat'
+import { combatSchema, legacyCombatSchema, type Combatant } from './combat'
 
 export const key = 'com.hirokizante.hexigraph/combat'
 const recordSchema = z.strictObject({
@@ -11,9 +11,7 @@ const recordSchema = z.strictObject({
 })
 const legacySchema = recordSchema.extend({
   version: z.literal(1),
-  state: z.strictObject({ ...combatFields, wounds: combatFields.slots })
-    .transform((state): Combatant => ({ ...state, kind: null, wounds: Array<null>(state.wounds).fill(null) }))
-    .pipe(combatSchema),
+  state: legacyCombatSchema,
 })
 const storedRecord = z.discriminatedUnion('version', [legacySchema, recordSchema])
 export type CombatRecord = z.infer<typeof recordSchema>

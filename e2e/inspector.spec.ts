@@ -27,6 +27,10 @@ test('the shared manifest opens a working panel and resettable Bandit demo', asy
   await expect(page.getByText('25 / 30')).toBeVisible()
   await expect(page.getByText('NPC · Standing')).toBeVisible()
   await expect(page.getByText('Pending')).toBeVisible()
+  // Leaving a wound pending must keep the hit as the last undoable change.
+  await page.getByRole('button', { name: 'Wound 1 Pending' }).click()
+  await page.getByText('Save wound').click()
+  await expect(page.getByText('Pending')).toBeVisible()
   await page.getByText('Undo').click()
   await expect(page.getByText('7 / 30')).toBeVisible()
   await expect(page.getByText('Pending')).toHaveCount(0)
