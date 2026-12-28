@@ -1,5 +1,5 @@
 import OBR, { type Item } from '@owlbear-rodeo/sdk'
-import { inspect, isVisibleCharacter, writeDraft, type RecordV1, type Target } from './tokens'
+import { inspect, isVisibleCharacter, writeDraft, type CombatRecord, type Target } from './tokens'
 
 async function playerRestriction(item: Item) {
   const permissions = await OBR.room.getPermissions()
@@ -67,7 +67,7 @@ export function watchSelection(show: (value: Target | string) => void, onSceneCh
     void refresh()
   }
 
-  async function save(target: Target, next: RecordV1) {
+  async function save(target: Target, next: CombatRecord) {
     const initialAccess = accessVersion
     const current = await readTarget()
     if (!current.editable || current.id !== target.id || initialAccess !== accessVersion) {

@@ -11,6 +11,47 @@ function token() {
 }
 
 describe('token metadata', () => {
+  it('reads v1 counts as pending wounds and upgrades only when an edit is saved', () => {
+    const state = {
+      hp: 3, maxHp: 25, tempHp: 4, armor: 0, evasion: 14, number: 6,
+      wounds: 2, slots: 3, statuses: [
+        { name: 'Corrosion', stacks: 3, rounds: 0 },
+        { name: 'Poisoned', stacks: 1, rounds: null },
+      ],
+    }
+    const original = { version: 1, operation: 'legacy', revision: 4, state }
+    const item = { ...token(), metadata: { unrelated: 42, [key]: structuredClone(original) } }
+    const record = inspect(item)!
+    expect(record.state).toEqual({ ...state, kind: null, wounds: [null, null] })
+    expect(record.operation).toBe('legacy')
+    expect(item.metadata[key]).toEqual(original)
+
+    const selected = { ...target, record }
+    const next = prepare(selected, { ...record.state, kind: 'PC', wounds: ['Broken rib', null] })
+    writeDraft(item, selected, next)
+    expect(inspect(structuredClone(item))).toEqual({
+      version: 2, revision: 5, operation: next.operation,
+      state: { ...state, kind: 'PC', wounds: ['Broken rib', null] },
+    })
+    expect(item.metadata.unrelated).toBe(42)
+  })
+
+  it('rejects invalid legacy counts and malformed wound entries without replacing them', () => {
+    const next = prepare(target, bandit)
+    const legacy = { hp: 7, maxHp: 30, tempHp: 0, armor: 2, evasion: 12, slots: 1, number: 4, statuses: [] }
+    for (const record of [
+      { ...next, version: 1, state: { ...legacy, wounds: 2 } },
+      { ...next, version: 1, state: { ...legacy, wounds: -1 } },
+      { ...next, state: { ...bandit, wounds: ['   '] } },
+      { ...next, state: { ...bandit, wounds: 1 } },
+      { ...next, state: { ...bandit, kind: 'unknown' } },
+    ]) {
+      const item = { ...token(), metadata: { [key]: structuredClone(record) } }
+      expect(() => inspect(item)).toThrow('Unsupported Hexigraph data')
+      expect(item.metadata[key]).toEqual(record)
+    }
+  })
+
   it('initializes only the selected token and preserves other extensions', () => {
     const item = token()
     expect(inspect(item)).toBeNull()
@@ -35,7 +76,7 @@ describe('token metadata', () => {
     const next = prepare(target, bandit)
     for (const item of [undefined, { ...token(), id: 'b' }, { ...token(), visible: false },
       { ...token(), type: 'TEXT' }, { ...token(), layer: 'MAP' as const },
-      { ...token(), metadata: { [key]: { ...next, version: 2 } } }]) {
+      { ...token(), metadata: { [key]: { ...next, version: 3 } } }]) {
       expect(() => writeDraft(item, target, next)).toThrow()
     }
     expect(() => writeDraft(token(), { ...target, editable: false }, next)).toThrow()

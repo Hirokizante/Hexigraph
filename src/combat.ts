@@ -7,25 +7,37 @@ export const statusSchema = z.strictObject({
   rounds: count.nullable(),
 })
 
-export const combatSchema = z.strictObject({
+export const combatFields = {
   hp: count,
   maxHp: count.min(1),
   tempHp: count,
   armor: count,
   evasion: count,
-  wounds: count,
   slots: count,
   number: count.min(1).nullable(),
   statuses: z.array(statusSchema).max(24),
-}).refine(s => s.hp <= s.maxHp && s.wounds <= s.slots)
+}
+
+export const combatSchema = z.strictObject({
+  ...combatFields,
+  kind: z.enum(['PC', 'NPC']).nullable(),
+  // Each entry spends one slot. A null name means the wound is pending.
+  wounds: z.array(z.string().trim().min(1).max(48).nullable()),
+}).refine(s => s.hp <= s.maxHp && s.wounds.length <= s.slots)
 
 export type Combatant = z.infer<typeof combatSchema>
 export type Status = z.infer<typeof statusSchema>
 
 export const bandit: Combatant = {
-  hp: 7, maxHp: 30, tempHp: 0, armor: 2, evasion: 12,
-  wounds: 0, slots: 1, number: 4,
+  kind: 'NPC', hp: 7, maxHp: 30, tempHp: 0, armor: 2, evasion: 12,
+  wounds: [], slots: 1, number: 4,
   statuses: [{ name: 'Corrosion', stacks: 3, rounds: 2 }],
+}
+
+export function standing(target: Combatant) {
+  if (target.hp > 0) return 'Standing'
+  if (target.wounds.length < target.slots || !target.kind) return 'At zero HP'
+  return target.kind === 'PC' ? 'Knocked Out' : 'Downed'
 }
 
 // Final damage is already mitigated. Each full pool spent after the first
@@ -37,11 +49,11 @@ export function damage(target: Combatant, amount: number): Combatant {
   const absorbed = Math.min(amount, target.tempHp)
   const remaining = target.hp - (amount - absorbed)
   const needed = remaining > 0 ? 0 : 1 + Math.floor(-remaining / target.maxHp)
-  const spent = Math.min(needed, target.slots - target.wounds)
+  const spent = Math.min(needed, target.slots - target.wounds.length)
   return {
     ...target,
     tempHp: target.tempHp - absorbed,
     hp: Math.max(0, remaining + spent * target.maxHp),
-    wounds: target.wounds + spent,
+    wounds: target.wounds.concat(Array<null>(spent).fill(null)),
   }
 }

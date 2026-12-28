@@ -3,7 +3,7 @@ import {
   ArrowRight, Bandage, Feather, FlaskConical, HeartPulse, Minus, Pencil,
   Plus, Shield, Sword, Undo2, X,
 } from 'lucide-react'
-import { combatSchema, damage, type Combatant, type Status } from './combat'
+import { combatSchema, damage, standing, type Combatant, type Status } from './combat'
 import type { Target } from './tokens'
 
 type Save = (state: Combatant) => void
@@ -29,6 +29,7 @@ export function Inspector({ target, save, undo, busy, demo }: Props) {
     <fieldset disabled={busy || !target.editable}>
       {editing && target.editable ? <Setup state={state} save={save} cancel={() => setEditing(false)} /> :
         state && <>
+          <div className="standing">{state.kind ?? 'Type unset'} · {standing(state)}</div>
           <div className="row health">
             <HeartPulse /> Hit points
             <strong>{state.hp} <small>/ {state.maxHp}</small></strong>
@@ -38,9 +39,10 @@ export function Inspector({ target, save, undo, busy, demo }: Props) {
             <div><dt>Temp HP</dt><dd>{state.tempHp}</dd></div>
             <div><dt><Shield />Armor</dt><dd>{state.armor}</dd></div>
             <div><dt><Feather />Evasion</dt><dd>{state.evasion}</dd></div>
-            <div><dt>Wounds</dt><dd>{state.wounds} / {state.slots}</dd></div>
+            <div><dt>Wounds</dt><dd>{state.wounds.length} / {state.slots}</dd></div>
           </dl>
           {target.editable && <Resolution state={state} save={save} demo={demo} />}
+          {state.slots > 0 && <Wounds state={state} save={save} editable={target.editable} />}
           <Statuses state={state} save={save} editable={target.editable} />
         </>}
     </fieldset>
@@ -49,29 +51,45 @@ export function Inspector({ target, save, undo, busy, demo }: Props) {
 
 const fields = [
   ['hp', 'Current HP'], ['maxHp', 'Max HP'], ['tempHp', 'Temp HP'], ['number', 'NPC # (optional)'],
-  ['armor', 'Armor'], ['evasion', 'Evasion'], ['wounds', 'Mortal Wounds'], ['slots', 'Wound slots'],
+  ['armor', 'Armor'], ['evasion', 'Evasion'],
 ] as const
 
 function Setup({ state, save, cancel }: { state?: Combatant, save: Save, cancel: () => void }) {
+  const [kind, setKind] = useState<Combatant['kind']>(state ? state.kind : 'PC')
+  const [slots, setSlots] = useState(state?.slots.toString())
   const [error, setError] = useState('')
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
     const data = new FormData(event.currentTarget)
     const values = Object.fromEntries(fields.map(([field]) =>
       [field, data.get(field) === '' ? null : Number(data.get(field))]))
-    const result = combatSchema.safeParse({ ...values, statuses: state?.statuses ?? [] })
+    const result = combatSchema.safeParse({
+      ...values, kind, slots: Number(data.get('slots')),
+      wounds: state?.wounds ?? Array<null>(Number(data.get('wounds'))).fill(null),
+      statuses: state?.statuses ?? [],
+    })
     if (result.success) save(result.data)
     else setError('Check that HP and wounds fit within their limits.')
   }
 
   return <form onSubmit={submit}>
     <p>{state ? 'Set values directly without resolving damage.' : 'Set starting values for this token.'}</p>
+    <div className="row modes" role="group" aria-label="Combatant type">
+      {(['PC', 'NPC'] as const).map(option =>
+        <button type="button" key={option} aria-pressed={kind === option}
+          onClick={() => setKind(option)}>{option}</button>)}
+    </div>
     <div className="grid">
       {fields.map(([field, label]) => <label key={field}>{label}
         <input type="number" name={field} required={field !== 'number'} max={9999}
           min={field === 'maxHp' || field === 'number' ? 1 : 0}
           defaultValue={state?.[field] ?? (['hp', 'maxHp', 'number'].includes(field) ? '' : 0)} />
       </label>)}
+      <label>Wound slots
+        <input type="number" name="slots" required min={0} max={9999}
+          value={slots ?? (kind === 'PC' ? '2' : '0')} onChange={event => setSlots(event.target.value)} />
+      </label>
+      {!state && <label>Mortal Wounds<input type="number" name="wounds" required min={0} max={9999} defaultValue={0} /></label>}
     </div>
     {error && <p role="alert">{error}</p>}
     <div className="row">
@@ -90,7 +108,7 @@ function Resolution({ state, save, demo }: { state: Combatant, save: Save, demo:
     ? { ...state, hp: Math.min(state.maxHp, state.hp + amount) }
     : damage(state, amount)
   const changed = preview && (preview.hp !== state.hp || preview.tempHp !== state.tempHp ||
-    preview.wounds !== state.wounds)
+    preview.wounds.length !== state.wounds.length)
 
   return <form className="resolution" onSubmit={e => {
     e.preventDefault()
@@ -108,12 +126,46 @@ function Resolution({ state, save, demo }: { state: Combatant, save: Save, demo:
     </div>
     <output aria-live="polite">
       {preview ? <><ArrowRight /> {preview.hp}/{preview.maxHp} HP
-        {state.tempHp > 0 && ' · ' + preview.tempHp + ' temp'}
-        {' · '}{preview.wounds}/{preview.slots} wounds
-        {preview.hp === 0 && ' · Downed'}
+        {' · '}{preview.tempHp} temp · {preview.wounds.length}/{preview.slots} wounds · {standing(preview)}
       </> : 'Enter an amount to preview the result.'}
     </output>
   </form>
+}
+
+function Wounds({ state, save, editable }: { state: Combatant, save: Save, editable: boolean }) {
+  const [editing, setEditing] = useState<number>()
+  function submit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const wounds = [...state.wounds]
+    if (editing === undefined) return
+    wounds[editing] = String(new FormData(event.currentTarget).get('name')).trim() || null
+    save({ ...state, wounds })
+  }
+
+  return <section>
+    <div className="row">
+      <h2>Mortal Wounds</h2>
+      {editable && editing === undefined && state.wounds.length < state.slots &&
+        <button className="subtle" onClick={() => setEditing(state.wounds.length)}><Plus /> Add wound</button>}
+    </div>
+    {editing !== undefined ? <form className="status-form" onSubmit={submit}>
+      <label>Wound {editing + 1} name
+        <input name="name" maxLength={48} defaultValue={state.wounds[editing] ?? ''} placeholder="Leave blank for pending" />
+      </label>
+      <div className="row">
+        {editing < state.wounds.length &&
+          <button type="button" onClick={() => save({ ...state, wounds: state.wounds.toSpliced(editing, 1) })}>
+            Clear wound</button>}
+        <button type="button" onClick={() => setEditing(undefined)}>Cancel</button>
+        <button className="primary">Save wound</button>
+      </div>
+    </form> : state.wounds.map((name, i) =>
+      <button key={i} className="effect" onClick={() => setEditing(i)}>
+        <span>Wound {i + 1}</span>
+        <strong className={name === null ? 'pending' : undefined}>{name ?? 'Pending'}</strong>
+        {editable && <Pencil />}
+      </button>)}
+  </section>
 }
 
 function Statuses({ state, save, editable }: { state: Combatant, save: Save, editable: boolean }) {

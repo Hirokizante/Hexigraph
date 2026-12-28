@@ -107,3 +107,5 @@ section { padding-top: 12px }
   dt svg { display: none }
   button { padding-inline: 7px }
 }
+.standing { color: var(--muted); font-size: 13px; margin-top: 2px }
+.pending { color: var(--hit) }
