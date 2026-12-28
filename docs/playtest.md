@@ -1,6 +1,8 @@
 # Two-browser playtest
 
-[Issue #2](https://github.com/Hirokizante/Hexigraph/issues/2) needs a GM and a player in the same private Owlbear room. Allow 15–20 minutes. Use disposable tokens and keep the room invite out of screenshots and public reports.
+For [issue #2](https://github.com/Hirokizante/Hexigraph/issues/2), use a GM and at least one player in the same private Owlbear room. Allow 15–20 minutes. Use disposable tokens and keep the room invite out of screenshots and public reports.
+
+**Playtest status** — The GM reported the expected results in a session with two players. Only the [simultaneous edit](#simultaneous-edit-for-plan-02) remains untested. See the [session results](#results).
 
 ## Before you start
 
@@ -38,15 +40,20 @@ The installed SDK exposes fog fill and scene items without a per-player test for
 
 **Verified 2026-12-28** on the [hosted build](https://hirokizante.github.io/Hexigraph/) in Chromium. The manifest returned HTTP 200 with cross-origin access. The panel, SVG icon, script, stylesheet and font loaded. Bandit damage, undo and reset passed. Simulated SDK checks covered editing, reopening, permission changes, stale selections, hiding, fog and a scene switch during a save.
 
-**Live Owlbear results are pending.** Copy this block into [issue #2](https://github.com/Hirokizante/Hexigraph/issues/2) after playing. Include sanitized screenshots for any unexpected behavior and link the race evidence from [#3](https://github.com/Hirokizante/Hexigraph/issues/3).
+**Live Owlbear session** — The GM reported that all checks except the simultaneous edit ran with the expected results. This covers shared editing and undo, movement, reopening, reconnecting, scene changes, permission modes, stale previews, hiding, fog and reveal. The report is a summary from the table. No screenshots or logs were supplied.
+
+| Role | Browser |
+| --- | --- |
+| GM | Ardia 0.2.51 (155) |
+| Player 1 | Chrome 159.0.8154.113 |
+| Player 2 | Firefox 162.0.2 |
+
+**Deferred** — The table did not run the simultaneous heal and Poisoned check. Whether both writes survive is unknown. Run it before deciding whether [issue #3](https://github.com/Hirokizante/Hexigraph/issues/3) needs a GM to coordinate edits. Until then, take turns editing the same character.
+
+### Follow-up session
 
 ```text
 Date/time and time zone, GM and player browser versions, devices, build URL
-Install, icon and panel in both sessions
-Tracking, healing, status, undo and stale preview
-Move, rotate, scale, reopen, reconnect and scene switch
-Update off / Owner Only / unrestricted, including any selection limits
-Hide / drawn fog / fill / reveal, including stale selection
 
 Attempt | Who healed | GM before reload | Player before reload | GM after reload | Player after reload | Warnings and evidence
 1       | GM         |                  |                      |                 |                     |
