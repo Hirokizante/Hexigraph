@@ -15,6 +15,7 @@ export interface Target {
   name: string
   record: RecordV1 | null
   editable: boolean
+  readOnlyReason?: string
 }
 
 type Token = Pick<Item, 'id' | 'name' | 'visible' | 'type' | 'layer' | 'metadata'>

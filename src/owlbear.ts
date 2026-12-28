@@ -1,11 +1,12 @@
 import OBR, { type Item } from '@owlbear-rodeo/sdk'
 import { inspect, writeDraft, type RecordV1, type Target } from './tokens'
 
-async function canEdit(item: Item) {
-  if (await OBR.player.getRole() === 'GM') return true
+async function playerRestriction(item: Item) {
   const permissions = await OBR.room.getPermissions()
-  return permissions.includes('CHARACTER_UPDATE') &&
-    (item.createdUserId === OBR.player.id || !permissions.includes('CHARACTER_OWNER_ONLY'))
+  if (!permissions.includes('CHARACTER_UPDATE')) return 'Character Update is off for players.'
+  if (permissions.includes('CHARACTER_OWNER_ONLY') && item.createdUserId !== OBR.player.id) {
+    return 'Owner Only limits edits to characters you created.'
+  }
 }
 
 async function selectedId() {
@@ -15,54 +16,104 @@ async function selectedId() {
   return ids[0]
 }
 
-export async function readTarget(): Promise<Target> {
-  const id = await selectedId()
-  const [item] = await OBR.scene.items.getItems([id])
-  if (!item) throw new Error('Select a character token on the map.')
-  const record = inspect(item)
-  return { id, record, name: item.name || 'Character', editable: await canEdit(item) }
+function hasFog(items: Item[]) {
+  return items.some(item => item.layer === 'FOG' || item.type === 'WALL' || item.type === 'LIGHT')
 }
 
-export async function saveTarget(target: Target, next: RecordV1) {
-  const current = await readTarget()
-  if (!current.editable || current.id !== target.id) {
-    throw new Error('Selection or permissions changed. Check the selected character.')
+async function readTarget() {
+  const id = await selectedId()
+  const gm = await OBR.player.getRole() === 'GM'
+  // The SDK has no per-player point-in-fog query. Fail closed across the scene.
+  const items = await OBR.scene.items.getItems(gm ? [id] : undefined)
+  if (!gm && (hasFog(items) || await OBR.scene.fog.getFilled() !== false)) {
+    throw new Error('Player inspection is paused while fog may cover the scene.')
   }
-  // Passing IDs asks the SDK for a fresh draft. This is not an atomic lock.
-  await OBR.scene.items.updateItems([target.id], ([item]) => writeDraft(item, target, next))
-  const [saved] = await OBR.scene.items.getItems([target.id])
-  if (inspect(saved)?.operation !== next.operation) {
-    throw new Error('Could not verify the edit. Check the token and room permissions.')
-  }
+  const item = items.find(item => item.id === id)
+  if (!item) throw new Error('Select a character token on the map.')
+  const record = inspect(item)
+  const readOnlyReason = gm ? undefined : await playerRestriction(item)
+  return { id, record, gm, creator: item.createdUserId, name: item.name || 'Character', editable: !readOnlyReason, readOnlyReason }
 }
 
 export function watchSelection(show: (value: Target | string) => void) {
   let generation = 0
+  let context = 0
+  let active: Awaited<ReturnType<typeof readTarget>> | undefined
   let disposed = false
   const cleanup: Array<() => void> = []
+
+  function clear(message: string) {
+    context++
+    generation++
+    active = undefined
+    show(message)
+  }
+
   async function refresh() {
     const request = ++generation
     try {
       const value = await readTarget()
-      if (generation === request) show(value)
+      if (generation === request) {
+        active = value
+        show(value)
+      }
     } catch (error) {
-      if (generation === request) show(error instanceof Error ? error.message : 'Unable to read the scene.')
+      if (generation === request) clear(error instanceof Error ? error.message : 'Unable to read the scene.')
     }
   }
+
+  function recheck() {
+    clear('Checking selection…')
+    void refresh()
+  }
+
+  async function save(target: Target, next: RecordV1) {
+    const started = context
+    const current = await readTarget()
+    if (!current.editable || current.id !== target.id || started !== context) {
+      throw new Error('Selection or permissions changed. Check the selected character.')
+    }
+    // Passing IDs gets a fresh draft. Reject host changes during the SDK round trip.
+    await OBR.scene.items.updateItems([target.id], ([item]) => {
+      if (started !== context || item?.createdUserId !== current.creator) {
+        throw new Error('Character or access changed. Review the selection.')
+      }
+      writeDraft(item, target, next)
+    })
+    const [saved] = await OBR.scene.items.getItems([target.id])
+    if (started !== context || inspect(saved)?.operation !== next.operation) {
+      throw new Error('Could not verify the edit. Check the token and room permissions.')
+    }
+  }
+
   OBR.onReady(() => {
     if (disposed) return
     cleanup.push(
-      OBR.player.onChange(refresh),
-      OBR.room.onPermissionsChange(refresh),
-      OBR.scene.onReadyChange(refresh),
-      OBR.scene.items.onChange(refresh),
+      OBR.player.onChange(recheck),
+      OBR.room.onPermissionsChange(recheck),
+      OBR.scene.onReadyChange(ready => {
+        if (ready) recheck()
+        else clear('Open a scene to inspect a character.')
+      }),
+      OBR.scene.fog.onChange(recheck),
+      OBR.scene.items.onChange(items => {
+        if (active) {
+          const item = items.find(item => item.id === active?.id)
+          if (!item?.visible || item.layer !== 'CHARACTER' || item.type !== 'IMAGE' ||
+              item.createdUserId !== active.creator || (!active.gm && hasFog(items))) {
+            clear('Checking visibility…')
+          }
+        }
+        void refresh()
+      }),
     )
     void refresh()
   })
   function dispose() {
     disposed = true
     generation++
+    context++
     cleanup.forEach(stop => stop())
   }
-  return { refresh, dispose }
+  return { refresh, save, dispose }
 }

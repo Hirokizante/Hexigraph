@@ -4,7 +4,7 @@ import OBR from '@owlbear-rodeo/sdk'
 import { RotateCcw } from 'lucide-react'
 import { bandit, type Combatant } from './combat'
 import { prepare, type Target } from './tokens'
-import { saveTarget, watchSelection } from './owlbear'
+import { watchSelection } from './owlbear'
 import { Inspector } from './Inspector'
 import './style.css'
 
@@ -22,7 +22,10 @@ function App() {
   const watcher = useRef<ReturnType<typeof watchSelection> | null>(null)
   useEffect(() => {
     if (demo) return
-    watcher.current = watchSelection(setView)
+    watcher.current = watchSelection(value => {
+      if (typeof value === 'string') setUndo(undefined)
+      setView(value)
+    })
     return watcher.current.dispose
   }, [])
 
@@ -33,7 +36,8 @@ function App() {
     try {
       const next = prepare(view, state)
       if (demo) setView({ ...view, record: next })
-      else await saveTarget(view, next)
+      else if (watcher.current) await watcher.current.save(view, next)
+      else throw new Error('Waiting for Owlbear Rodeo.')
       setUndo(view.record && !isUndo
         ? { id: view.id, operation: next.operation, previous: view.record.state }
         : undefined)
@@ -47,7 +51,7 @@ function App() {
 
   return <main>
     <header>
-      <img src="/hexigraph.svg" width="22" height="25" alt="" /> Hexigraph
+      <img src={import.meta.env.BASE_URL + "hexigraph.svg"} width="22" height="25" alt="" /> Hexigraph
       {demo && <><span>Demo</span><button className="subtle" onClick={() => {
         setView(sample()); setError(''); setUndo(undefined)
       }}><RotateCcw /> Reset</button></>}

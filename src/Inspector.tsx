@@ -24,7 +24,7 @@ export function Inspector({ target, save, undo, busy, demo }: Props) {
       {undo && target.editable && !editing && <button disabled={busy} onClick={undo}><Undo2 /> Undo</button>}
       {state && target.editable && !editing && <button disabled={busy} onClick={() => setEditing(true)}><Pencil /> Edit</button>}
     </div>
-    {!target.editable && <p>Read only. Ask the GM for character update access.</p>}
+    {!target.editable && <p>Read only. {target.readOnlyReason}</p>}
     {!state && !target.editable && <p>This token has no Hexigraph data.</p>}
     <fieldset disabled={busy || !target.editable}>
       {editing && target.editable ? <Setup state={state} save={save} cancel={() => setEditing(false)} /> :

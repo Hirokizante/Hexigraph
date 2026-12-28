@@ -5,11 +5,11 @@
   "author": "Hirokizante",
   "homepage_url": "https://github.com/Hirokizante/Hexigraph",
   "description": "Track Divergence vitals, damage and statuses on the selected character.",
-  "icon": "/hexigraph.svg",
+  "icon": "/Hexigraph/hexigraph.svg",
   "action": {
     "title": "Hexigraph",
-    "icon": "/hexigraph.svg",
-    "popover": "/",
+    "icon": "/Hexigraph/hexigraph.svg",
+    "popover": "/Hexigraph/",
     "width": 380,
     "height": 590
   }
