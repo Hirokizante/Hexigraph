@@ -298,3 +298,18 @@ test('two pending Mortal Wounds can be named, reopened and cleared independently
   await expect(page.getByRole('button', { name: 'Wound 2 Broken rib' })).toBeVisible()
   await expect(page.getByText('29 / 30')).toBeVisible()
 })
+
+test('zero Armor needs no roll and the resisted hit survives reopening', async ({ page }) => {
+  await openPanel(page)
+  await fillStartingVitals(page)
+  await page.getByText('Start tracking').click()
+  await page.getByRole('button', { name: 'Raw damage' }).click()
+  await page.getByLabel('Raw damage').fill('77')
+  await page.getByLabel('Resistance').check()
+  await expect(page.locator('output')).toContainText('29/30 HP · 0 temp · 2/2 wounds · Standing')
+  await page.getByText('Apply damage').click()
+  await expect(page.getByText('29 / 30')).toBeVisible()
+  await openPanel(page, await page.evaluate(() => window.room))
+  await expect(page.getByText('29 / 30')).toBeVisible()
+  await expect(page.getByText('2 / 2')).toBeVisible()
+})

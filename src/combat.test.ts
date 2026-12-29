@@ -1,5 +1,29 @@
 import { describe, expect, it } from 'vitest'
-import { bandit, combatSchema, damage, standing } from './combat'
+import { bandit, combatSchema, damage, previewRawDamage, standing } from './combat'
+
+describe('raw damage', () => {
+  it('subtracts Armor before rounding Resistance down and spends temporary HP once', () => {
+    const target = { ...bandit, tempHp: 3 }
+    expect(previewRawDamage(target, 20, 5, true)).toEqual({
+      afterArmor: 15, finalDamage: 7,
+      result: { ...target, hp: 3, tempHp: 0 },
+    })
+  })
+
+  it('clamps excess Armor to zero damage before Resistance', () => {
+    const target = { ...bandit, tempHp: 3 }
+    expect(previewRawDamage(target, 4, 5, true)).toEqual({
+      afterArmor: 0, finalDamage: 0, result: target,
+    })
+  })
+
+  it('rejects negative or fractional amounts before mitigation can hide them', () => {
+    for (const amount of [-1, 1.5]) {
+      expect(() => previewRawDamage(bandit, amount, 5, true)).toThrow(RangeError)
+      expect(() => previewRawDamage(bandit, 20, amount, true)).toThrow(RangeError)
+    }
+  })
+})
 
 describe('final damage', () => {
   it.each([

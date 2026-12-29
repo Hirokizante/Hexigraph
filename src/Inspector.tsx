@@ -4,7 +4,7 @@ import {
   Plus, Shield, Sword, Undo2, X,
 } from 'lucide-react'
 import {
-  combatantKinds, combatSchema, damage, kindRules, pendingWounds, standing,
+  combatantKinds, combatSchema, damage, kindRules, pendingWounds, previewRawDamage, rollArmor, standing,
   type Combatant, type Status,
 } from './combat'
 import type { Target } from './tokens'
@@ -103,35 +103,106 @@ function Setup({ state, save, cancel }: { state?: Combatant, save: Save, cancel:
 }
 
 function Resolution({ state, save, demo }: { state: Combatant, save: Save, demo: boolean }) {
-  const [heal, setHeal] = useState(false)
+  const [mode, setMode] = useState<'final' | 'raw' | 'heal'>('final')
   const [value, setValue] = useState(demo && state.hp === 7 ? '12' : '')
   const amount = Number(value)
-  const valid = Number.isInteger(amount) && amount > 0 && amount <= 99999
-  const preview = !valid ? null : heal
+  const heal = mode === 'heal'
+  const preview = mode === 'raw' || !validAmount(value) ? null : heal
     ? { ...state, hp: Math.min(state.maxHp, state.hp + amount) }
     : damage(state, amount)
-  const changed = preview && (preview.hp !== state.hp || preview.tempHp !== state.tempHp ||
-    preview.wounds.length !== state.wounds.length)
 
-  return <form className="resolution" onSubmit={e => {
-    e.preventDefault()
-    if (preview && changed) save(preview)
-  }}>
+  return <div className="resolution">
     <div className="row modes">
-      <button type="button" aria-pressed={!heal} onClick={() => setHeal(false)}><Sword /> Damage</button>
-      <button type="button" aria-pressed={heal} onClick={() => setHeal(true)}><Bandage /> Heal</button>
+      <button type="button" aria-pressed={mode === 'final'} onClick={() => setMode('final')}><Sword /> Final damage</button>
+      <button type="button" aria-pressed={mode === 'raw'} onClick={() => setMode('raw')}>Raw damage</button>
+      <button type="button" aria-pressed={heal} onClick={() => setMode('heal')}><Bandage /> Heal</button>
     </div>
-    <label htmlFor="amount">{heal ? 'Healing' : 'Final damage after Armor and Resistance'}</label>
+    {mode === 'raw' ? <RawDamage state={state} save={save} cancel={() => setMode('final')} /> :
+      <form onSubmit={event => {
+        event.preventDefault()
+        if (preview && changed(state, preview)) save(preview)
+      }}>
+        <label htmlFor="amount">{heal ? 'Healing' : 'Final damage after Armor and Resistance'}</label>
+        <div className="row">
+          <input id="amount" required type="number" min={1} max={99999} value={value}
+            placeholder="0" onChange={event => setValue(event.target.value)} />
+          <button className="primary" disabled={!preview || !changed(state, preview)}>Apply {heal ? 'healing' : 'damage'}</button>
+        </div>
+        <output aria-live="polite">
+          {preview ? <Outcome result={preview} /> : 'Enter an amount to preview the result.'}
+        </output>
+      </form>}
+  </div>
+}
+
+function validAmount(value: string, min = 1) {
+  const amount = Number(value)
+  return value !== '' && Number.isInteger(amount) && amount >= min && amount <= 99999
+}
+
+function changed(state: Combatant, result: Combatant) {
+  return result.hp !== state.hp || result.tempHp !== state.tempHp || result.wounds.length !== state.wounds.length
+}
+
+function Outcome({ result }: { result: Combatant }) {
+  return <span className="row"><ArrowRight /> {result.hp}/{result.maxHp} HP
+    {' · '}{result.tempHp} temp · {result.wounds.length}/{result.slots} wounds · {standing(result)}
+  </span>
+}
+
+type Armor = { mode: 'manual', value: string } | { mode: 'roll', dice: number[] } | { mode: 'bypass' }
+
+function RawDamage({ state, save, cancel }: { state: Combatant, save: Save, cancel: () => void }) {
+  const [value, setValue] = useState('')
+  const [resistance, setResistance] = useState(false)
+  const [armor, setArmor] = useState<Armor | undefined>(state.armor === 0 ? { mode: 'bypass' } : undefined)
+  const reduction = armor?.mode === 'bypass' ? 0
+    : armor?.mode === 'roll' ? armor.dice.reduce((sum, die) => sum + die, 0)
+    : armor?.mode === 'manual' && validAmount(armor.value, 0) ? Number(armor.value) : null
+  const preview = validAmount(value) && reduction !== null
+    ? previewRawDamage(state, Number(value), reduction, resistance) : null
+  const absorbed = preview ? state.tempHp - preview.result.tempHp : 0
+
+  return <form className="raw" onSubmit={event => {
+    event.preventDefault()
+    if (preview && changed(state, preview.result)) save(preview.result)
+  }}>
     <div className="row">
-      <input id="amount" required type="number" min={1} max={99999} value={value}
-        placeholder="0" onChange={event => setValue(event.target.value)} />
-      <button className="primary" disabled={!changed}>Apply {heal ? 'healing' : 'damage'}</button>
+      <label>Raw damage
+        <input required type="number" min={1} max={99999} value={value}
+          placeholder="0" onChange={event => setValue(event.target.value)} />
+      </label>
+      <label className="row resistance">
+        <input type="checkbox" checked={resistance} onChange={event => setResistance(event.target.checked)} />
+        Resistance (½)
+      </label>
     </div>
+    {state.armor > 0 && <div className="row armor" role="group" aria-label="Armor">
+      Armor
+      <button type="button" aria-pressed={armor?.mode === 'roll'}
+        onClick={() => setArmor({ mode: 'roll', dice: rollArmor(state) })}>Roll {state.armor}d6</button>
+      <button type="button" aria-pressed={armor?.mode === 'manual'}
+        onClick={() => setArmor({ mode: 'manual', value: '' })}>Manual</button>
+      <button type="button" aria-pressed={armor?.mode === 'bypass'}
+        onClick={() => setArmor({ mode: 'bypass' })}>Bypass</button>
+    </div>}
+    {armor?.mode === 'manual' && <label className="row">Armor reduction
+      <input required type="number" min={0} max={99999} value={armor.value}
+        onChange={event => setArmor({ mode: 'manual', value: event.target.value })} />
+    </label>}
     <output aria-live="polite">
-      {preview ? <><ArrowRight /> {preview.hp}/{preview.maxHp} HP
-        {' · '}{preview.tempHp} temp · {preview.wounds.length}/{preview.slots} wounds · {standing(preview)}
-      </> : 'Enter an amount to preview the result.'}
+      {armor?.mode === 'roll' && <span className="dice">Armor roll · {armor.dice.join(' + ')} = {reduction}</span>}
+      {preview ? <>
+        <span>{Number(value)} raw − {reduction} Armor → {preview.afterArmor}</span>
+        <strong>{resistance && 'Resistance (½) → '}{preview.finalDamage} final damage</strong>
+        <span>{absorbed} absorbed by temp HP · {preview.finalDamage - absorbed} to HP</span>
+        <Outcome result={preview.result} />
+      </> : !validAmount(value) ? 'Enter raw damage.' : 'Resolve Armor to preview the hit.'}
     </output>
+    <div className="row">
+      <button type="button" onClick={cancel}>Cancel</button>
+      <button className="primary" disabled={!preview || !changed(state, preview.result)}>Apply damage</button>
+    </div>
   </form>
 }
 

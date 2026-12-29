@@ -29,7 +29,9 @@ Open the [hosted demo](https://hirokizante.github.io/Hexigraph/). Outside Owlbea
 ## Use the inspector
 
 - Select one visible image on the Character layer and open Hexigraph. Choose **PC** (two wound slots by default) or **NPC** (zero by default). Adjust the allowance, enter HP, temporary HP, Armor, Evasion, existing Mortal Wounds and an optional NPC number, then choose **Start tracking**.
-- Enter damage **after Armor and Resistance**. Preview the result before applying. A full wound track with positive HP still means **Standing**. At zero HP with no free slots, PCs are **Knocked Out** and NPCs are **Downed**.
+- **Final damage** is the default. Enter the amount after Armor and Resistance, before temporary HP. Preview the result and choose **Apply damage**.
+- For an unmitigated hit, choose **Raw damage**. Roll one d6 per Armor point, enter a **Manual** reduction or choose **Bypass**. Zero Armor needs no roll. **Resistance** halves the remainder, rounding down. Check the dice, temporary HP, HP and wounds before applying. **Apply damage** uses the displayed roll. **Cancel** discards the calculation.
+- A full wound track with positive HP still means **Standing**. At zero HP with no free slots, PCs are **Knocked Out** and NPCs are **Downed**.
 - Each spent slot starts as **Pending**. Select a wound to name it or choose **Clear wound** to free its slot. **Add wound** records one manually without changing HP. Healing caps at maximum HP. Healing, clearing statuses and setting HP directly with **Edit** leave wounds intact.
 - **Add status** saves a name, stacks and optional remaining rounds. The panel supports up to 24 entries per token. Nothing advances automatically.
 - Players need Character Update permission. Owner Only restricts edits to the creator of the token. Enabling Character Update with Owner Only off also lets players move other people’s characters.
@@ -66,4 +68,4 @@ The repository uses **Settings → Pages → GitHub Actions** as its publishing 
 
 ## Roadmap
 
-Map overlays, bulk presets and numbering, Grimoire imports, the status compendium, mitigation rolls and Carry Party remain on the roadmap.
+Map overlays, bulk presets and numbering, Grimoire imports, the status compendium and Carry Party remain on the roadmap.

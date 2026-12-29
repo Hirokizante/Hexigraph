@@ -54,10 +54,14 @@ export function standing(target: Combatant) {
   return kindRules[target.kind].exhausted
 }
 
+function validateAmount(amount: number) {
+  if (!Number.isSafeInteger(amount) || amount < 0) throw new RangeError('Invalid damage')
+}
+
 // Final damage is already mitigated. Each full pool spent after the first
 // zero consumes another wound, including when damage lands on exactly zero.
 export function damage(target: Combatant, amount: number): Combatant {
-  if (!Number.isSafeInteger(amount) || amount < 0) throw new RangeError('Invalid damage')
+  validateAmount(amount)
   if (amount === 0 || target.hp === 0) return target
 
   const absorbed = Math.min(amount, target.tempHp)
@@ -70,4 +74,16 @@ export function damage(target: Combatant, amount: number): Combatant {
     hp: Math.max(0, remaining + spent * target.maxHp),
     wounds: target.wounds.concat(pendingWounds(spent)),
   }
+}
+
+export function rollArmor(target: Combatant) {
+  return Array.from({ length: target.armor }, () => 1 + Math.floor(Math.random() * 6))
+}
+
+export function previewRawDamage(target: Combatant, raw: number, reduction: number, resistance: boolean) {
+  validateAmount(raw)
+  validateAmount(reduction)
+  const afterArmor = Math.max(0, raw - reduction)
+  const finalDamage = resistance ? Math.floor(afterArmor / 2) : afterArmor
+  return { afterArmor, finalDamage, result: damage(target, finalDamage) }
 }

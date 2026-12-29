@@ -82,14 +82,28 @@ dl div + div { border-left: 1px solid var(--line) }
 dt { justify-content: center; gap: 4px; color: var(--muted); font-size: 13px }
 dt svg { width: 14px }
 dd { font-size: 18px; font-weight: 550; margin-top: 2px }
-.resolution { padding: 16px 0 14px; border-block: 1px solid var(--line) }
+.resolution { padding: 12px 0; border-block: 1px solid var(--line) }
 .modes { gap: 0; margin-bottom: 14px; background: #10141c; border-radius: 6px }
 .modes button { flex: 1; border-color: transparent; color: var(--muted); font-size: 14px; min-height: 36px }
 .modes [aria-pressed=true] { background: #303948; color: var(--ink) }
 .modes button:first-child[aria-pressed=true] svg { color: var(--hit) }
 .modes button:last-child[aria-pressed=true] svg { color: var(--mint) }
-.resolution input { width: 36%; font-weight: 550 }
-output { margin-top: 10px; font-size: 13px; color: var(--muted) }
+.resolution .modes { margin-bottom: 8px }
+.resolution .modes button { flex: auto; padding-inline: 5px }
+.resolution input[type=number] { width: 36%; font-weight: 550 }
+.raw label { margin: 0; white-space: nowrap }
+.raw label:first-child { display: flex; align-items: center; gap: 8px; flex: 1 }
+.raw label:first-child, .raw > label { justify-content: space-between; max-width: 202px }
+.raw label input[type=number] { width: 94px; margin: 0 }
+.raw .resistance { cursor: pointer; min-height: 40px; margin-left: auto }
+.resistance input { width: 17px; height: 17px; min-height: 0; margin: 0; accent-color: var(--mint) }
+.armor { color: var(--muted); font-size: 13px; margin: 6px 0 }
+.armor button { flex: auto }
+.armor [aria-pressed=true] { color: var(--mint); border-color: currentColor; background: #203634 }
+output { flex-direction: column; align-items: start; gap: 2px; margin-top: 10px; font-size: 13px; color: var(--muted) }
+.raw output { margin: 6px 0 8px }
+.raw output strong { color: var(--ink); font-size: 15px; font-weight: 600 }
+.dice { max-height: 4.2em; overflow-y: auto }
 output svg { color: var(--mint) }
 section { padding-top: 12px }
 .effect { width: 100%; padding: 10px 0; border: 0; gap: 8px; font-size: 14px }
@@ -106,6 +120,7 @@ section { padding-top: 12px }
   article { padding-inline: 12px }
   dt svg { display: none }
   button { padding-inline: 7px }
+  .resolution .modes svg { display: none }
 }
 .standing { color: var(--muted); font-size: 13px; margin-top: 2px }
 .pending { color: var(--hit) }
