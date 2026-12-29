@@ -37,16 +37,23 @@ export function inspect(item: Token | undefined): Target['record'] {
   if (value === undefined) return null
   const result = storedRecord.safeParse(value)
   if (!result.success) throw new Error('Unsupported Hexigraph data. This token was left unchanged.')
-  return result.data
+  // Derive stable identities until an ordinary edit persists them. Merely
+  // inspecting or saving a preset must never write to the source token.
+  const record = result.data
+  record.state.placement ??= manualPlacement(item, record.operation)
+  return record
+}
+
+function manualPlacement(token: Pick<Token, 'id' | 'name'>, legacyOperation?: string) {
+  return {
+    characterId: legacyOperation ? `legacy:${token.id}:${legacyOperation}` : crypto.randomUUID(),
+    instanceId: legacyOperation ? `token:${token.id}` : crypto.randomUUID(),
+    presetId: null, name: token.name.trim().slice(0, 64) || 'Character', template: '', faction: '',
+  }
 }
 
 export function prepare(target: Target, state: Combatant): CombatRecord {
-  if (!target.record && !state.placement) {
-    state = { ...state, placement: {
-      characterId: crypto.randomUUID(), instanceId: crypto.randomUUID(), presetId: null,
-      name: target.name.trim().slice(0, 64) || 'Character', template: '', faction: '',
-    } }
-  }
+  if (!state.placement) state = { ...state, placement: target.record?.state.placement ?? manualPlacement(target) }
   return recordSchema.parse({
     version: 2,
     revision: (target.record?.revision ?? 0) + 1,

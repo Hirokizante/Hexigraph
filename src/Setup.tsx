@@ -1,24 +1,23 @@
 import { useState, type SubmitEvent } from 'react'
-import { combatantKinds, combatSchema, kindRules, pendingWounds, type Combatant } from './combat'
-import { deletePreset, place, savePreset, type Preset } from './presets'
+import { combatantKinds, combatSchema, formatRounds, kindRules, pendingWounds, type Combatant } from './combat'
+import { deletePreset, place, readPresets, savePreset, type Preset } from './presets'
 
-type UpdatePresets = (change: () => Preset[]) => Preset[] | undefined
+type UpdatePresets = (change: () => Preset[]) => boolean
 
 export function Presets({ presets, close, save, current, onPresets }: {
   onPresets: UpdatePresets
   current?: Combatant
   presets: Preset[], close: () => void, save: (state: Combatant) => void,
 }) {
-  const [selected, select] = useState<Preset>()
+  const [selectedId, select] = useState<string>()
+  const selected = presets.find(p => p.id === selectedId)
   const [action, setAction] = useState<'edit' | 'delete'>()
   if (selected && action === 'edit') {
     return <Setup preset={selected} name={selected.name} save={save} cancel={() => setAction(undefined)}
       onPresets={change => {
-        const updated = onPresets(change)
-        if (!updated) return
-        select(updated.find(p => p.id === selected.id))
-        setAction(undefined)
-        return updated
+        const saved = onPresets(change)
+        if (saved) setAction(undefined)
+        return saved
       }} />
   }
   if (selected && action === 'delete') {
@@ -28,7 +27,7 @@ export function Presets({ presets, close, save, current, onPresets }: {
       <div className="row">
         <button onClick={() => setAction(undefined)}>Cancel</button>
         <button onClick={() => {
-          if (!onPresets(() => deletePreset(selected.id))) return
+          if (!onPresets(() => deletePreset(selected))) return
           select(undefined)
           setAction(undefined)
         }}>Confirm deletion</button>
@@ -42,7 +41,7 @@ export function Presets({ presets, close, save, current, onPresets }: {
     </div>
     <p>Local to this browser. Clearing site data erases presets.</p>
     {!presets.length && <p>Choose Save as preset during setup or when editing a token.</p>}
-    {presets.map(preset => <button key={preset.id} className="effect" aria-pressed={selected === preset} onClick={() => select(preset)}>
+    {presets.map(preset => <button key={preset.id} className="effect" aria-pressed={selected === preset} onClick={() => select(preset.id)}>
       <strong>{preset.name}</strong><span>{preset.vitals.kind}</span>
     </button>)}
     {selected && <>
@@ -54,7 +53,9 @@ export function Presets({ presets, close, save, current, onPresets }: {
       </div>
       {current && <p>Replacing this combatant clears its number and statuses.</p>}
       <div className="row">
-        <button className="primary" onClick={() => save(place(selected))}>
+        <button className="primary" onClick={() => {
+          if (onPresets(() => readPresets(selected))) save(place(selected))
+        }}>
           {current ? 'Replace combatant' : 'Apply preset'}
         </button>
       </div>
@@ -73,7 +74,7 @@ function Summary({ title, state, details }: {
     <div>{state.armor} Armor · {state.evasion} Evasion · {state.wounds.length}/{state.slots} wounds</div>
     {state.wounds.some(Boolean) && <div>{state.wounds.map(name => name ?? 'Pending').join(', ')}</div>}
     {'statuses' in state && state.statuses.map((status, index) =>
-      <div key={index}>{status.name} ×{status.stacks} · {status.rounds === null ? 'Untimed' : status.rounds + ' rounds'}</div>)}
+      <div key={index}>{status.name} ×{status.stacks} · {formatRounds(status.rounds)}</div>)}
   </div>
 }
 
@@ -87,7 +88,7 @@ export function Setup({ state, save, cancel, name, onPresets, preset }: {
   state?: Combatant, save: (state: Combatant) => void, cancel: () => void,
   name: string, onPresets?: UpdatePresets,
 }) {
-  const [creating, setCreating] = useState(!!preset)
+  const [editingPreset, setEditingPreset] = useState(!!preset)
   const initial = preset?.vitals ?? state
   const details = preset ?? state?.placement
   const [kind, setKind] = useState<Combatant['kind']>(initial ? initial.kind : 'PC')
@@ -106,19 +107,15 @@ export function Setup({ state, save, cancel, name, onPresets, preset }: {
       statuses: state?.statuses ?? [], placement: state?.placement,
     })
     if (!result.success) return setError('Check that HP and wounds fit within their limits.')
-    if (!creating) return save(result.data)
+    if (!editingPreset) return save(result.data)
     if (!kind) return setError('Choose PC or NPC for this preset.')
-    const { number: _number, statuses: _statuses, placement, ...vitals } = result.data
     onPresets?.(() => savePreset({
-      characterId: kind === 'PC' ? preset?.characterId ?? placement?.characterId ?? crypto.randomUUID() : undefined,
-      id: preset?.id ?? crypto.randomUUID(), name: String(data.get('name')),
-      template: String(data.get('template')), faction: String(data.get('faction')),
-      vitals: { ...vitals, kind },
-    }))
+      name: String(data.get('name')), template: String(data.get('template')), faction: String(data.get('faction')),
+    }, result.data, preset))
   }
 
-  return <form className={creating ? 'preset-form' : undefined} onSubmit={submit}>
-    {creating ? <>
+  return <form className={editingPreset ? 'preset-form' : undefined} onSubmit={submit}>
+    {editingPreset ? <>
       <label>Preset name<input name="name" required pattern=".*\S.*" maxLength={64} defaultValue={details?.name ?? name.slice(0, 64)} /></label>
       <div className="grid">
         <label>Template (optional)<input name="template" defaultValue={details?.template} maxLength={64} /></label>
@@ -131,8 +128,8 @@ export function Setup({ state, save, cancel, name, onPresets, preset }: {
           onClick={() => setKind(option)}>{option}</button>)}
     </div>
     <div className="grid">
-      {fields.map(([field, label]) => <label key={field} hidden={creating && field === 'number'}>{label}
-        <input type="number" name={field} disabled={creating && field === 'number'} required={field !== 'number'} max={9999}
+      {fields.map(([field, label]) => <label key={field} hidden={editingPreset && field === 'number'}>{label}
+        <input type="number" name={field} disabled={editingPreset && field === 'number'} required={field !== 'number'} max={9999}
           min={field === 'maxHp' || field === 'number' ? 1 : 0}
           defaultValue={(field === 'number' ? state?.number : initial?.[field]) ?? (['hp', 'maxHp', 'number'].includes(field) ? '' : 0)} />
       </label>)}
@@ -143,13 +140,13 @@ export function Setup({ state, save, cancel, name, onPresets, preset }: {
       {!state && <label>Mortal Wounds<input type="number" name="wounds" required min={0} max={9999} defaultValue={initial?.wounds.length ?? 0} /></label>}
     </div>
     {error && <p role="alert">{error}</p>}
-    <div className="row" key={String(creating)}>
-      {creating ? <>
-        <button type="button" onClick={preset ? cancel : () => setCreating(false)}>Cancel</button>
+    <div className="row" key={String(editingPreset)}>
+      {editingPreset ? <>
+        <button type="button" onClick={preset ? cancel : () => setEditingPreset(false)}>Cancel</button>
         <button className="primary">Save preset</button>
       </> : <>
         {state && <button type="button" onClick={cancel}>Cancel</button>}
-        {onPresets && <button type="button" onClick={() => setCreating(true)}>Save as preset</button>}
+        {onPresets && <button type="button" onClick={() => setEditingPreset(true)}>Save as preset</button>}
         <button className="primary">{state ? 'Save values' : 'Start tracking'}</button>
       </>}
     </div>

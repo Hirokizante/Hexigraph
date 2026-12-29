@@ -4,11 +4,11 @@ import {
   Plus, Shield, Sword, Undo2, X,
 } from 'lucide-react'
 import {
-  damage, previewRawDamage, rollArmor, standing,
+  damage, formatRounds, previewRawDamage, rollArmor, standing,
   type Combatant, type Status,
 } from './combat'
 import { Setup, Presets } from './Setup'
-import { readPresets, type Preset } from './presets'
+import { PresetConflict, readPresets, type Preset } from './presets'
 import type { Target } from './tokens'
 
 type Save = (state: Combatant) => void
@@ -30,9 +30,15 @@ export function Inspector({ target, save, undo, busy, demo }: Props) {
       const updated = change()
       setPresets(updated)
       setStorageError('')
-      return updated
-    } catch {
+      return true
+    } catch (error) {
+      if (error instanceof PresetConflict) {
+        setPresets(undefined)
+        setStorageError('Preset changed or deleted in another tab. Reopen Presets to review.')
+        return false
+      }
       setStorageError('Preset storage is unavailable, full or unreadable. No changes saved. Manual tracking is still available.')
+      return false
     }
   }
   return <article aria-busy={busy}>
@@ -51,7 +57,7 @@ export function Inspector({ target, save, undo, busy, demo }: Props) {
         editing && target.editable ? <Setup state={state} save={save} cancel={() => setEditing(false)}
           name={target.name} onPresets={demo ? undefined : updatePresets} /> :
         state && <>
-          {state.placement?.presetId && <div className="source">{[state.placement.name, state.placement.template,
+          {state.placement?.presetId && <div className="source">Preset · {[state.placement.name, state.placement.template,
             state.placement.faction].filter(Boolean).join(' · ')}</div>}
           <div className="standing">{state.kind ?? 'Type unset'} · {standing(state)}</div>
           <div className="row health">
@@ -260,7 +266,7 @@ function Statuses({ state, save, editable }: { state: Combatant, save: Save, edi
       {!state.statuses.length && <p>No active statuses.</p>}
       {state.statuses.map((status, i) => <button key={i} className="effect" onClick={() => setEditing(i)}>
         <FlaskConical /><strong>{status.name} ×{status.stacks}</strong>
-        <span>{status.rounds === null ? 'Untimed' : status.rounds + (status.rounds === 1 ? ' round' : ' rounds')}</span>
+        <span>{formatRounds(status.rounds)}</span>
         {editable && <Pencil />}
       </button>)}
     </>}

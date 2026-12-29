@@ -22,18 +22,21 @@ const stats = {
   slots: count,
 }
 
-const combatFields = {
-  ...stats,
+const liveFields = {
   number: count.min(1).nullable(),
   statuses: z.array(statusSchema).max(24),
 }
 
-export const vitalsSchema = z.strictObject({
+const vitals = z.strictObject({
   ...stats,
-  kind: z.enum(combatantKinds),
+  kind: z.enum(combatantKinds).nullable(),
   // Each entry spends one slot. A null name means the wound is pending.
   wounds: z.array(z.string().trim().min(1).max(48).nullable()),
 }).refine(s => s.hp <= s.maxHp && s.wounds.length <= s.slots)
+
+export const vitalsSchema = vitals.safeExtend({ kind: z.enum(combatantKinds) })
+
+export const characterIdSchema = z.union([z.uuid(), z.string().regex(/^legacy:.+:.+$/s)])
 
 export const presetDetails = {
   name: z.string().trim().min(1).max(64),
@@ -41,26 +44,28 @@ export const presetDetails = {
   faction: z.string().trim().max(64),
 }
 
-export const combatSchema = z.strictObject({
-  ...combatFields,
-  kind: vitalsSchema.shape.kind.nullable(),
-  wounds: vitalsSchema.shape.wounds,
+export const combatSchema = vitals.safeExtend({
+  ...liveFields,
   placement: z.strictObject({
     ...presetDetails,
-    characterId: z.uuid(),
+    characterId: characterIdSchema,
     presetId: z.uuid().nullable(),
-    instanceId: z.uuid(),
+    instanceId: z.union([z.uuid(), z.string().regex(/^token:.+$/s)]),
   }).optional(),
-}).refine(s => s.hp <= s.maxHp && s.wounds.length <= s.slots)
+})
 
 export type Combatant = z.infer<typeof combatSchema>
 export type Status = z.infer<typeof statusSchema>
+
+export function formatRounds(rounds: Status['rounds']) {
+  return rounds === null ? 'Untimed' : rounds + (rounds === 1 ? ' round' : ' rounds')
+}
 
 export function pendingWounds(amount: number) {
   return Array<null>(amount).fill(null)
 }
 
-export const legacyCombatSchema = z.strictObject({ ...combatFields, wounds: count })
+export const legacyCombatSchema = z.strictObject({ ...stats, ...liveFields, wounds: count })
   .transform((state): Combatant => ({ ...state, kind: null, wounds: pendingWounds(state.wounds) }))
   .pipe(combatSchema)
 

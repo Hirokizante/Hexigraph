@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import type { CombatRecord } from '../src/tokens'
 
 // Exercise the production SDK and panel against a minimal postMessage host.
 const token = {
@@ -381,7 +382,7 @@ test('identical NPCs placed on a new map from one preset take damage independent
         document.querySelector('iframe')!.contentWindow!.postMessage({ id: 'OBR_PLAYER_EVENT_CHANGE', data: { player } })
       })
     }
-    await panel.getByText('Presets', { exact: true }).click()
+    await panel.getByRole('button', { name: 'Presets', exact: true }).click()
     await panel.getByRole('button', { name: 'Scout NPC' }).click()
     await panel.getByText('Apply preset').click()
     await expect(panel.getByText('7 / 30')).toBeVisible()
@@ -392,7 +393,7 @@ test('identical NPCs placed on a new map from one preset take damage independent
     }
   }
   const [first, second] = await page.evaluate(() => window.room.items.map(item =>
-    (item.metadata['com.hirokizante.hexigraph/combat'] as { state: import('../src/combat').Combatant }).state))
+    (item.metadata['com.hirokizante.hexigraph/combat'] as CombatRecord).state))
   expect(first?.hp).toBe(4)
   expect(second?.hp).toBe(7)
   expect(first?.placement?.presetId).toBe(second?.placement?.presetId)
@@ -416,7 +417,7 @@ test('reviewing a PC replacement shows what will be lost and permits cancel or u
   await panel.getByText('Start tracking').click()
   await panel.getByText('Add status').click()
   await panel.getByLabel('Status name').fill('Poisoned')
-  await panel.getByLabel('Rounds').fill('2')
+  await panel.getByLabel('Rounds').fill('1')
   await panel.getByText('Save', { exact: true }).click()
   await expect(panel.getByText('Poisoned ×1')).toBeVisible()
   const before = await page.evaluate(() => window.room.items)
@@ -424,7 +425,7 @@ test('reviewing a PC replacement shows what will be lost and permits cancel or u
     await panel.getByRole('button', { name: 'Presets', exact: true }).click()
     await panel.getByRole('button', { name: 'Io PC' }).click()
     await expect(panel.getByText(/NPC #4.*2\/30 HP/)).toBeVisible()
-    await expect(panel.getByText(/Poisoned ×1.*2 rounds/)).toBeVisible()
+    await expect(panel.getByText(/Poisoned ×1.*1 round$/)).toBeVisible()
     await expect(panel.getByText(/PC.*7\/30 HP/)).toBeVisible()
     await expect(panel.getByText(/1\/2 wounds/)).toBeVisible()
     await panel.getByText(action, { exact: true }).click()
@@ -488,7 +489,7 @@ for (const failure of ['blocked storage', 'full storage']) {
     await expect(panel.getByRole('alert')).toContainText(/storage/i)
     await panel.getByText('Cancel').click()
     if (failure === 'blocked storage') {
-      await panel.getByText('Presets', { exact: true }).click()
+      await panel.getByRole('button', { name: 'Presets', exact: true }).click()
       await expect(panel.getByRole('alert')).toContainText(/storage/i)
     }
     await panel.getByText('Start tracking').click()
@@ -512,7 +513,7 @@ test('a preset preview cannot overwrite another edit on the same token', async (
   await panel.getByRole('button', { name: 'Presets', exact: true }).click()
   await panel.getByRole('button', { name: 'Scout NPC' }).click()
   await page.evaluate(() => {
-    const record = window.room.items[0]!.metadata['com.hirokizante.hexigraph/combat'] as import('../src/tokens').CombatRecord
+    const record = window.room.items[0]!.metadata['com.hirokizante.hexigraph/combat'] as CombatRecord
     record.operation = 'other-player'
     record.revision++
     record.state.hp = 1
@@ -532,7 +533,7 @@ test('saving a tracked PC as a preset carries its character identity and named w
   await panel.getByText('Save wound').click()
   await expect(panel.getByText('Broken rib')).toBeVisible()
   const identity = () => page.evaluate(() =>
-    (window.room.items[0]!.metadata['com.hirokizante.hexigraph/combat'] as import('../src/tokens').CombatRecord).state.placement)
+    (window.room.items[0]!.metadata['com.hirokizante.hexigraph/combat'] as CombatRecord).state.placement)
   const original = await identity()
   await panel.getByText('Edit', { exact: true }).click()
   await panel.getByText('Save as preset').click()
@@ -545,3 +546,71 @@ test('saving a tracked PC as a preset carries its character identity and named w
   expect(replacement?.instanceId).not.toBe(original?.instanceId)
   expect(replacement?.presetId).toEqual(expect.any(String))
 })
+
+test('two presets saved from the same older PC retain its identity without upgrading the source', async ({ page }) => {
+  const state = { kind: 'PC', hp: 8, maxHp: 10, tempHp: 0, armor: 1, evasion: 12, slots: 1, wounds: [], statuses: [], number: null }
+  const key = 'com.hirokizante.hexigraph/combat'
+  const source = { ...token, metadata: { [key]: { version: 2, operation: 'older', revision: 2, state } } }
+  const panel = await embedPanel(page, { ...room, items: [source] })
+  for (const name of ['Io', 'Io rested']) {
+    await panel.getByText('Edit', { exact: true }).click()
+    await panel.getByText('Save as preset').click()
+    await panel.getByLabel('Preset name').fill(name)
+    await panel.getByText('Save preset').click()
+    await panel.getByText('Cancel').click()
+    expect(await page.evaluate(() => window.room.items)).toEqual([source])
+    await page.reload()
+    await embedPanel(page, { ...room, items: [source] })
+  }
+  const ids: string[] = []
+  for (const name of ['Io', 'Io rested']) {
+    await panel.getByRole('button', { name: 'Presets' }).click()
+    await panel.getByRole('button', { name: name + ' PC' }).click()
+    await panel.getByText('Replace combatant').click()
+    await expect(panel.getByText('Undo')).toBeVisible()
+    const record = await page.evaluate(key => window.room.items[0]!.metadata[key] as CombatRecord, key)
+    ids.push(record.state.placement!.characterId)
+  }
+  expect(ids[0]).toBe(ids[1])
+})
+
+for (const kind of ['PC', 'NPC']) {
+  test(`a stored ${kind} with incompatible character identity cannot be placed`, async ({ page }) => {
+    await page.evaluate(kind => {
+      const preset = {
+        id: crypto.randomUUID(), name: 'Invalid', template: '', faction: '',
+        characterId: kind === 'NPC' ? crypto.randomUUID() : undefined,
+        vitals: { kind, hp: 1, maxHp: 1, tempHp: 0, slots: 0, armor: 0, evasion: 0, wounds: [] },
+      }
+      localStorage.setItem('com.hirokizante.hexigraph/presets/v1', JSON.stringify([preset]))
+    }, kind)
+    const panel = await embedPanel(page)
+    await panel.getByRole('button', { name: 'Presets', exact: true }).click()
+    await expect(panel.getByRole('alert')).toContainText(/unreadable/)
+    await expect(panel.getByText('Invalid')).toHaveCount(0)
+    await expect(panel.getByText('Start tracking')).toBeEnabled()
+  })
+}
+
+for (const action of ['Save preset', 'Apply preset']) {
+  test(`${action} rejects a preset deleted in another tab`, async ({ page, context }) => {
+    const editor = await saveScout(page)
+    if (action === 'Save preset') {
+      await editor.getByText('Edit preset').click()
+      await editor.getByLabel('Current HP').fill('15')
+    }
+    const otherTab = await context.newPage()
+    await otherTab.goto('./')
+    const library = await embedPanel(otherTab)
+    await library.getByText('Presets', { exact: true }).click()
+    await library.getByRole('button', { name: 'Scout NPC' }).click()
+    await library.getByText('Delete preset').click()
+    await library.getByText('Confirm deletion').click()
+    await editor.getByText(action).click()
+    await expect(editor.getByRole('alert')).toContainText(/changed or deleted/)
+    expect(await page.evaluate(() => window.room.items[0]!.metadata)).toEqual({})
+    await library.getByText('Cancel').click()
+    await library.getByText('Presets', { exact: true }).click()
+    await expect(library.getByRole('button', { name: 'Scout NPC' })).toHaveCount(0)
+  })
+}

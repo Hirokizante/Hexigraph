@@ -23,7 +23,9 @@ describe('token metadata', () => {
     const original = { version: 1, operation: 'legacy', revision: 4, state }
     const item = { ...token(), metadata: { unrelated: 42, [key]: structuredClone(original) } }
     const record = inspect(item)!
-    expect(record.state).toEqual({ ...state, kind: null, wounds: [null, null] })
+    const placement = record.state.placement
+    expect(placement).toMatchObject({ characterId: expect.any(String), instanceId: expect.any(String), presetId: null })
+    expect(record.state).toEqual({ ...state, kind: null, wounds: [null, null], placement })
     expect(record.operation).toBe('legacy')
     expect(item.metadata[key]).toEqual(original)
 
@@ -32,7 +34,7 @@ describe('token metadata', () => {
     writeDraft(item, selected, next)
     expect(inspect(structuredClone(item))).toEqual({
       version: 2, revision: 5, operation: next.operation,
-      state: { ...state, kind: 'PC', wounds: ['Broken rib', null] },
+      state: { ...state, kind: 'PC', wounds: ['Broken rib', null], placement },
     })
     expect(item.metadata.unrelated).toBe(42)
   })
