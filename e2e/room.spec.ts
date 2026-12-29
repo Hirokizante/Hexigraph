@@ -18,7 +18,12 @@ async function openPanel(page: Page, state = room) {
   const ref = Buffer.from(origin + ' test').toString('base64url')
   await page.goto('?obrref=' + ref)
   await expect(page.getByText(/Connecting to Owlbear/)).toBeVisible()
+  await connectHost(page, state)
+}
+
+async function connectHost(page: Page, state: typeof room) {
   await page.evaluate(initial => {
+    const panel = document.querySelector('iframe')?.contentWindow ?? window
     window.room = initial
     window.addEventListener('message', ({ data: { id, data, nonce } }) => {
       if (!nonce) return
@@ -36,15 +41,24 @@ async function openPanel(page: Page, state = room) {
         for (const update of data.updates) {
           Object.assign(items.find(item => item.id === update.id)!, update)
         }
-        window.postMessage({ id: 'OBR_SCENE_ITEMS_EVENT_CHANGE', data: { items } })
+        panel.postMessage({ id: 'OBR_SCENE_ITEMS_EVENT_CHANGE', data: { items } })
       }
-      window.postMessage({ id: id + '_RESPONSE' + nonce, data: responses[id] })
+      panel.postMessage({ id: id + '_RESPONSE' + nonce, data: responses[id] })
     })
-    window.postMessage({ id: 'OBR_READY', data: { ref: 'test', userId: 'player' } })
+    panel.postMessage({ id: 'OBR_READY', data: { ref: 'test', userId: 'player' } })
   }, state)
 }
 
-async function fillStartingVitals(page: Page) {
+async function embedPanel(page: Page, state = { ...room, role: 'GM' }) {
+  const ref = Buffer.from(new URL(page.url()).origin + ' test').toString('base64url')
+  await page.setContent(`<style>body{margin:0}</style><iframe width="380" height="590" style="border:0" src="?obrref=${ref}"></iframe>`)
+  const panel = page.frameLocator('iframe')
+  await expect(panel.getByText(/Connecting to Owlbear/)).toBeVisible()
+  await connectHost(page, state)
+  return panel
+}
+
+async function fillStartingVitals(page: Pick<Page, 'getByLabel'>) {
   await page.getByLabel('Current HP').fill('7')
   await page.getByLabel('Max HP').fill('30')
 }
@@ -312,4 +326,222 @@ test('zero Armor needs no roll and the resisted hit survives reopening', async (
   await openPanel(page, await page.evaluate(() => window.room))
   await expect(page.getByText('29 / 30')).toBeVisible()
   await expect(page.getByText('2 / 2')).toBeVisible()
+})
+
+test('a GM can save manual NPC setup without tracking and reopen it after a panel reload', async ({ page }) => {
+  const panel = await embedPanel(page)
+  await panel.getByRole('button', { name: 'NPC', exact: true }).click()
+  await fillStartingVitals(panel)
+  await panel.getByLabel('Temp HP').fill('3')
+  await panel.getByLabel('Armor').fill('2')
+  await panel.getByLabel('Evasion').fill('14')
+  await panel.getByRole('button', { name: 'Save as preset' }).click()
+  await panel.getByLabel('Preset name').fill('Bandit')
+  await panel.getByLabel('Template').fill('Archer')
+  await panel.getByLabel('Faction').fill('Red Hand')
+  await expect(panel.getByRole('button', { name: 'Save preset' })).toBeInViewport({ ratio: 1 })
+  await panel.getByRole('button', { name: 'Save preset' }).click()
+  await expect(panel.getByText('Bandit', { exact: true })).toBeVisible()
+  expect(await page.evaluate(() => window.room.items[0]!.metadata)).toEqual({})
+
+  await page.reload()
+  await embedPanel(page)
+  await panel.getByRole('button', { name: 'Presets', exact: true }).click()
+  await panel.getByRole('button', { name: 'Bandit' }).click()
+  await expect(panel.getByText(/Archer.*Red Hand/)).toBeVisible()
+  await expect(panel.getByText(/NPC.*7\/30 HP.*3 temp/)).toBeVisible()
+  await expect(panel.getByText(/2 Armor.*14 Evasion.*0\/0 wounds/)).toBeVisible()
+})
+
+async function saveScout(page: Page, state = { ...room, role: 'GM' }) {
+  const panel = await embedPanel(page, state)
+  await fillStartingVitals(panel)
+  await panel.getByRole('button', { name: 'NPC', exact: true }).click()
+  await panel.getByText('Save as preset').click()
+  await panel.getByText('Save preset').click()
+  await panel.getByRole('button', { name: 'Scout NPC' }).click()
+  return panel
+}
+
+test('identical NPCs placed on a new map from one preset take damage independently', async ({ page }) => {
+  const panel = await saveScout(page)
+  await page.evaluate(() => {
+    const panel = document.querySelector('iframe')!.contentWindow!
+    const image = { url: 'scout.png', width: 100, height: 100, mime: 'image/png' }
+    const scout = { ...window.room.items[0]!, image }
+    panel.postMessage({ id: 'OBR_SCENE_EVENT_READY_CHANGE', data: { ready: false } })
+    window.room.items = [scout, { ...scout, id: 'b', metadata: {} }]
+    panel.postMessage({ id: 'OBR_SCENE_EVENT_READY_CHANGE', data: { ready: true } })
+  })
+  for (const id of ['a', 'b']) {
+    if (id === 'b') {
+      await page.evaluate(() => {
+        window.room.selection = ['b']
+        const player = { selection: ['b'], role: 'GM' }
+        document.querySelector('iframe')!.contentWindow!.postMessage({ id: 'OBR_PLAYER_EVENT_CHANGE', data: { player } })
+      })
+    }
+    await panel.getByText('Presets', { exact: true }).click()
+    await panel.getByRole('button', { name: 'Scout NPC' }).click()
+    await panel.getByText('Apply preset').click()
+    await expect(panel.getByText('7 / 30')).toBeVisible()
+    if (id === 'a') {
+      await panel.getByLabel(/Final damage/).fill('3')
+      await panel.getByText('Apply damage').click()
+      await expect(panel.getByText('4 / 30')).toBeVisible()
+    }
+  }
+  const [first, second] = await page.evaluate(() => window.room.items.map(item =>
+    (item.metadata['com.hirokizante.hexigraph/combat'] as { state: import('../src/combat').Combatant }).state))
+  expect(first?.hp).toBe(4)
+  expect(second?.hp).toBe(7)
+  expect(first?.placement?.presetId).toBe(second?.placement?.presetId)
+  expect(first?.placement?.instanceId).not.toBe(second?.placement?.instanceId)
+  expect(first?.placement?.characterId).not.toBe(second?.placement?.characterId)
+})
+
+test('reviewing a PC replacement shows what will be lost and permits cancel or undo', async ({ page }) => {
+  const panel = await embedPanel(page)
+  await fillStartingVitals(panel)
+  await panel.getByLabel('Mortal Wounds').fill('1')
+  await panel.getByText('Save as preset').click()
+  await panel.getByLabel('Preset name').fill('Io')
+  await panel.getByText('Save preset').click()
+  await panel.getByText('Cancel').click()
+
+  await fillStartingVitals(panel)
+  await panel.getByRole('button', { name: 'NPC', exact: true }).click()
+  await panel.getByLabel('Current HP').fill('2')
+  await panel.getByLabel('NPC #').fill('4')
+  await panel.getByText('Start tracking').click()
+  await panel.getByText('Add status').click()
+  await panel.getByLabel('Status name').fill('Poisoned')
+  await panel.getByLabel('Rounds').fill('2')
+  await panel.getByText('Save', { exact: true }).click()
+  await expect(panel.getByText('Poisoned ×1')).toBeVisible()
+  const before = await page.evaluate(() => window.room.items)
+  for (const action of ['Cancel', 'Replace combatant']) {
+    await panel.getByRole('button', { name: 'Presets', exact: true }).click()
+    await panel.getByRole('button', { name: 'Io PC' }).click()
+    await expect(panel.getByText(/NPC #4.*2\/30 HP/)).toBeVisible()
+    await expect(panel.getByText(/Poisoned ×1.*2 rounds/)).toBeVisible()
+    await expect(panel.getByText(/PC.*7\/30 HP/)).toBeVisible()
+    await expect(panel.getByText(/1\/2 wounds/)).toBeVisible()
+    await panel.getByText(action, { exact: true }).click()
+    if (action === 'Cancel') {
+      await expect(panel.getByText('2 / 30')).toBeVisible()
+      expect(await page.evaluate(() => window.room.items)).toEqual(before)
+    }
+  }
+  await expect(panel.getByText('PC · Standing')).toBeVisible()
+  await expect(panel.getByText('Pending')).toBeVisible()
+  await expect(panel.getByText('No active statuses.')).toBeVisible()
+  await panel.getByText('Undo').click()
+  await expect(panel.getByText('Poisoned ×1')).toBeVisible()
+  await expect(panel.getByText('2 / 30')).toBeVisible()
+})
+
+test('editing or deleting a preset never changes a placed combatant', async ({ page }) => {
+  const panel = await saveScout(page)
+  await panel.getByText('Apply preset').click()
+  await expect(panel.getByText('7 / 30')).toBeVisible()
+  const placed = await page.evaluate(() => window.room.items)
+  await panel.getByRole('button', { name: 'Presets', exact: true }).click()
+  await panel.getByRole('button', { name: 'Scout NPC' }).click()
+  await panel.getByText('Edit preset').click()
+  await panel.getByLabel('Preset name').fill('Veteran')
+  await panel.getByLabel('Current HP').fill('30')
+  await panel.getByLabel('Wound slots').fill('2')
+  await panel.getByLabel('Mortal Wounds').fill('1')
+  await panel.getByText('Save preset').click()
+  await page.reload()
+  await embedPanel(page, { ...room, role: 'GM', items: placed })
+  await panel.getByRole('button', { name: 'Presets', exact: true }).click()
+  await expect(panel.getByRole('button', { name: 'Scout NPC' })).toHaveCount(0)
+  await panel.getByRole('button', { name: 'Veteran NPC' }).click()
+  await expect(panel.getByText(/30\/30 HP/)).toBeVisible()
+  await expect(panel.getByText(/1\/2 wounds/)).toBeVisible()
+  await panel.getByText('Delete preset').click()
+  await panel.getByText('Confirm deletion').click()
+  await panel.getByText('Cancel').click()
+  await expect(panel.getByText('7 / 30')).toBeVisible()
+  await panel.getByRole('button', { name: 'Presets', exact: true }).click()
+  await expect(panel.getByRole('button', { name: 'Veteran NPC' })).toHaveCount(0)
+  expect(await page.evaluate(() => window.room.items)).toEqual(placed)
+})
+
+for (const failure of ['blocked storage', 'full storage']) {
+  test(`${failure} explains the preset failure and keeps manual tracking available`, async ({ page }) => {
+    await page.addInitScript(failure => {
+      if (failure === 'blocked storage') {
+        Object.defineProperty(window, 'localStorage', {
+          get() { throw new DOMException('Storage disabled', 'SecurityError') },
+        })
+      } else {
+        Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError') }
+      }
+    }, failure)
+    const panel = await embedPanel(page)
+    await fillStartingVitals(panel)
+    await panel.getByText('Save as preset').click()
+    await panel.getByText('Save preset').click()
+    await expect(panel.getByRole('alert')).toContainText(/storage/i)
+    await panel.getByText('Cancel').click()
+    if (failure === 'blocked storage') {
+      await panel.getByText('Presets', { exact: true }).click()
+      await expect(panel.getByRole('alert')).toContainText(/storage/i)
+    }
+    await panel.getByText('Start tracking').click()
+    await expect(panel.getByText('7 / 30')).toBeVisible()
+  })
+}
+
+test('a player cannot apply a preset after losing permission during preview', async ({ page }) => {
+  const panel = await saveScout(page, room)
+  await page.evaluate(() => { window.room.permissions = [] })
+  await panel.getByText('Apply preset').click()
+  await expect(panel.getByRole('alert')).toContainText('permissions changed')
+  await expect(panel.getByText(/Read only/)).toContainText('Character Update')
+  await expect(panel.getByText('Apply preset')).toHaveCount(0)
+  expect(await page.evaluate(() => window.room.items[0]!.metadata)).toEqual({})
+})
+
+test('a preset preview cannot overwrite another edit on the same token', async ({ page }) => {
+  const panel = await saveScout(page)
+  await panel.getByText('Apply preset').click()
+  await panel.getByRole('button', { name: 'Presets', exact: true }).click()
+  await panel.getByRole('button', { name: 'Scout NPC' }).click()
+  await page.evaluate(() => {
+    const record = window.room.items[0]!.metadata['com.hirokizante.hexigraph/combat'] as import('../src/tokens').CombatRecord
+    record.operation = 'other-player'
+    record.revision++
+    record.state.hp = 1
+  })
+  await panel.getByText('Replace combatant').click()
+  await expect(panel.getByRole('alert')).toContainText('Token changed')
+  await expect(panel.getByText('1 / 30')).toBeVisible()
+  await expect(panel.getByText('Replace combatant')).toHaveCount(0)
+})
+
+test('saving a tracked PC as a preset carries its character identity and named wounds to a new placement', async ({ page }) => {
+  const panel = await embedPanel(page)
+  await fillStartingVitals(panel)
+  await panel.getByText('Start tracking').click()
+  await panel.getByText('Add wound').click()
+  await panel.getByLabel('Wound 1 name').fill('Broken rib')
+  await panel.getByText('Save wound').click()
+  await expect(panel.getByText('Broken rib')).toBeVisible()
+  const identity = () => page.evaluate(() =>
+    (window.room.items[0]!.metadata['com.hirokizante.hexigraph/combat'] as import('../src/tokens').CombatRecord).state.placement)
+  const original = await identity()
+  await panel.getByText('Edit', { exact: true }).click()
+  await panel.getByText('Save as preset').click()
+  await panel.getByText('Save preset').click()
+  await panel.getByRole('button', { name: 'Scout PC' }).click()
+  await panel.getByText('Replace combatant').click()
+  await expect(panel.getByRole('button', { name: 'Wound 1 Broken rib' })).toBeVisible()
+  const replacement = await identity()
+  expect(replacement?.characterId).toBe(original?.characterId)
+  expect(replacement?.instanceId).not.toBe(original?.instanceId)
+  expect(replacement?.presetId).toEqual(expect.any(String))
 })

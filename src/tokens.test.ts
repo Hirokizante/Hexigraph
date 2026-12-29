@@ -1,3 +1,4 @@
+import { place } from './presets'
 import { describe, expect, it } from 'vitest'
 import { bandit, damage } from './combat'
 import { inspect, key, prepare, writeDraft, type Target } from './tokens'
@@ -81,4 +82,29 @@ describe('token metadata', () => {
     }
     expect(() => writeDraft(token(), { ...target, editable: false }, next)).toThrow()
   })
+})
+
+it('placing a PC twice keeps the character and preset but gives each token its own editable identity', () => {
+  const preset = {
+    id: crypto.randomUUID(), characterId: crypto.randomUUID(),
+    name: 'Io', faction: 'North', template: 'Ranger',
+    vitals: { kind: 'PC' as const, hp: 7, maxHp: 30, tempHp: 0, armor: 2, evasion: 9, wounds: ['Bruise'], slots: 2 },
+  }
+  const first = token()
+  const second = { ...token(), id: 'b' }
+  writeDraft(first, target, prepare(target, place(preset)))
+  const other = { ...target, id: 'b' }
+  writeDraft(second, other, prepare(other, place(preset)))
+  const record = inspect(first)!
+  const identity = record.state.placement!
+  expect(identity).toMatchObject({
+    characterId: preset.characterId, presetId: preset.id, name: 'Io', faction: 'North', template: 'Ranger',
+  })
+  expect(new Set([identity.characterId, identity.presetId, identity.instanceId]).size).toBe(3)
+  expect(inspect(second)?.state.placement).toEqual({ ...identity, instanceId: expect.any(String) })
+  expect(inspect(second)?.state.placement?.instanceId).not.toBe(identity.instanceId)
+  const selected = { ...target, record }
+  writeDraft(first, selected, prepare(selected, damage(record.state, 4)))
+  expect(inspect(first)?.state).toMatchObject({ hp: 3, placement: identity })
+  expect(inspect(second)?.state).toMatchObject(preset.vitals)
 })

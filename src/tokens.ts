@@ -41,6 +41,12 @@ export function inspect(item: Token | undefined): Target['record'] {
 }
 
 export function prepare(target: Target, state: Combatant): CombatRecord {
+  if (!target.record && !state.placement) {
+    state = { ...state, placement: {
+      characterId: crypto.randomUUID(), instanceId: crypto.randomUUID(), presetId: null,
+      name: target.name.trim().slice(0, 64) || 'Character', template: '', faction: '',
+    } }
+  }
   return recordSchema.parse({
     version: 2,
     revision: (target.record?.revision ?? 0) + 1,

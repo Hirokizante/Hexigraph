@@ -13,22 +13,44 @@ export const kindRules = {
   NPC: { defaultSlots: 0, exhausted: 'Downed' },
 }
 
-const combatFields = {
+const stats = {
   hp: count,
   maxHp: count.min(1),
   tempHp: count,
   armor: count,
   evasion: count,
   slots: count,
+}
+
+const combatFields = {
+  ...stats,
   number: count.min(1).nullable(),
   statuses: z.array(statusSchema).max(24),
 }
 
-export const combatSchema = z.strictObject({
-  ...combatFields,
-  kind: z.enum(combatantKinds).nullable(),
+export const vitalsSchema = z.strictObject({
+  ...stats,
+  kind: z.enum(combatantKinds),
   // Each entry spends one slot. A null name means the wound is pending.
   wounds: z.array(z.string().trim().min(1).max(48).nullable()),
+}).refine(s => s.hp <= s.maxHp && s.wounds.length <= s.slots)
+
+export const presetDetails = {
+  name: z.string().trim().min(1).max(64),
+  template: z.string().trim().max(64),
+  faction: z.string().trim().max(64),
+}
+
+export const combatSchema = z.strictObject({
+  ...combatFields,
+  kind: vitalsSchema.shape.kind.nullable(),
+  wounds: vitalsSchema.shape.wounds,
+  placement: z.strictObject({
+    ...presetDetails,
+    characterId: z.uuid(),
+    presetId: z.uuid().nullable(),
+    instanceId: z.uuid(),
+  }).optional(),
 }).refine(s => s.hp <= s.maxHp && s.wounds.length <= s.slots)
 
 export type Combatant = z.infer<typeof combatSchema>

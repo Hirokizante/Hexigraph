@@ -55,7 +55,7 @@ function App() {
     </header>
     {error && <p role="alert">{error} <button onClick={() => setError('')}>Dismiss</button></p>}
     {typeof view === 'string' ? <p className="empty" role="status">{view}</p> :
-      <Inspector key={view.id + (view.record?.operation ?? '')}
+      <Inspector key={JSON.stringify([view.id, view.record?.operation, view.editable])}
         target={view} busy={busy} save={save} demo={demo}
         undo={undo?.id === view.id && undo.operation === view.record?.operation
           ? () => save(undo.previous, true) : undefined} />}

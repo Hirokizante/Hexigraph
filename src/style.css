@@ -124,3 +124,14 @@ section { padding-top: 12px }
 }
 .standing { color: var(--muted); font-size: 13px; margin-top: 2px }
 .pending { color: var(--hit) }
+.summary { padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere }
+.summary strong, .effect[aria-pressed=true], .source { color: var(--mint) }
+.source { overflow-wrap: anywhere; margin-top: 4px }
+label[hidden] { display: none }
+.preset-form .grid { gap: 5px 12px; margin-block: 6px 9px }
+.preset-form label { margin: 0 }
+.preset-form input { margin-top: 2px; min-height: 36px; padding-block: 5px }
+.preset-form .modes { margin-bottom: 6px }
+.preset-actions { margin-bottom: 10px }
+.effect[aria-pressed] { padding-inline: 8px }
+.effect[aria-pressed=true] { background: #203634 }

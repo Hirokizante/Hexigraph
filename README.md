@@ -38,6 +38,15 @@ Open the [hosted demo](https://hirokizante.github.io/Hexigraph/). Outside Owlbea
 
 Hexigraph stores a versioned record under `com.hirokizante.hexigraph/combat` on each token. Older tokens keep their values and statuses. Their wound counts appear as pending wounds, and their type stays unset until you choose PC or NPC in **Edit**. The next save upgrades the record to version 2. Treat all values as public to the table. The panel checks selection, visibility and the last operation before writing and verifies the saved operation afterward. Undo is available for the latest edit in the open panel while that operation is still current. The SDK offers no atomic lock here. Simultaneous writes may still overwrite one another.
 
+## Reuse a combatant
+
+1. Select one editable character in Owlbear. Enter starting values or choose **Edit** on a tracked token. Choose **Save as preset**, give it a name and optionally enter a template and faction. **Save preset** stores the setup locally and leaves the token alone.
+2. On any map, select a visible character you can edit. Choose **Presets** and select a saved entry. Review its HP, temporary HP, Armor, Evasion and Mortal Wounds alongside any existing values. **Cancel** leaves the token untouched.
+3. Choose **Apply preset** or **Replace combatant**. Each placement starts with the saved vitals and wounds, without an NPC number or active statuses. Replacing a tracked combatant clears its previous number and effects. The Owlbear token keeps its name and artwork.
+4. Use **Edit preset** or **Delete preset** to manage the local copy. Placed combatants keep their own values, even across maps. A PC preset retains the same character identity across placements. An NPC preset creates a distinct character each time.
+
+Presets live in this browser's site storage. Clearing site data removes them, and switching devices or browser profiles leaves them behind. If storage is blocked or full, you can still use manual tracking. The standalone demo stays in memory and does not access the library.
+
 ## Development
 
 Use Node.js 24 and pnpm 11.25.0. For local testing use [the local demo](http://localhost:5173/Hexigraph/) or install `http://localhost:5173/Hexigraph/manifest.json` with the dev server running.

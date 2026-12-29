@@ -4,9 +4,11 @@ import {
   Plus, Shield, Sword, Undo2, X,
 } from 'lucide-react'
 import {
-  combatantKinds, combatSchema, damage, kindRules, pendingWounds, previewRawDamage, rollArmor, standing,
+  damage, previewRawDamage, rollArmor, standing,
   type Combatant, type Status,
 } from './combat'
+import { Setup, Presets } from './Setup'
+import { readPresets, type Preset } from './presets'
 import type { Target } from './tokens'
 
 type Save = (state: Combatant) => void
@@ -21,17 +23,36 @@ interface Props {
 export function Inspector({ target, save, undo, busy, demo }: Props) {
   const state = target.record?.state
   const [editing, setEditing] = useState(!state)
+  const [presets, setPresets] = useState<Preset[]>()
+  const [storageError, setStorageError] = useState('')
+  function updatePresets(change: () => Preset[]) {
+    try {
+      const updated = change()
+      setPresets(updated)
+      setStorageError('')
+      return updated
+    } catch {
+      setStorageError('Preset storage is unavailable, full or unreadable. No changes saved. Manual tracking is still available.')
+    }
+  }
   return <article aria-busy={busy}>
     <div className="row">
       <h1>{target.name}{state?.number && <b> {state.number}</b>}</h1>
-      {undo && target.editable && !editing && <button disabled={busy} onClick={undo}><Undo2 /> Undo</button>}
-      {state && target.editable && !editing && <button disabled={busy} onClick={() => setEditing(true)}><Pencil /> Edit</button>}
+      {!demo && target.editable && !presets &&
+        <button disabled={busy} onClick={() => updatePresets(readPresets)}>Presets</button>}
+      {undo && !presets && target.editable && !editing && <button disabled={busy} onClick={undo}><Undo2 /> Undo</button>}
+      {state && !presets && target.editable && !editing && <button disabled={busy} onClick={() => setEditing(true)}><Pencil /> Edit</button>}
     </div>
+    {storageError && <p role="alert">{storageError}</p>}
     {!target.editable && <p>Read only. {target.readOnlyReason}</p>}
     {!state && !target.editable && <p>This token has no Hexigraph data.</p>}
     <fieldset disabled={busy || !target.editable}>
-      {editing && target.editable ? <Setup state={state} save={save} cancel={() => setEditing(false)} /> :
+      {presets ? <Presets onPresets={updatePresets} current={state} presets={presets} save={save} close={() => setPresets(undefined)} /> :
+        editing && target.editable ? <Setup state={state} save={save} cancel={() => setEditing(false)}
+          name={target.name} onPresets={demo ? undefined : updatePresets} /> :
         state && <>
+          {state.placement?.presetId && <div className="source">{[state.placement.name, state.placement.template,
+            state.placement.faction].filter(Boolean).join(' · ')}</div>}
           <div className="standing">{state.kind ?? 'Type unset'} · {standing(state)}</div>
           <div className="row health">
             <HeartPulse /> Hit points
@@ -50,56 +71,6 @@ export function Inspector({ target, save, undo, busy, demo }: Props) {
         </>}
     </fieldset>
   </article>
-}
-
-const fields = [
-  ['hp', 'Current HP'], ['maxHp', 'Max HP'], ['tempHp', 'Temp HP'], ['number', 'NPC # (optional)'],
-  ['armor', 'Armor'], ['evasion', 'Evasion'],
-] as const
-
-function Setup({ state, save, cancel }: { state?: Combatant, save: Save, cancel: () => void }) {
-  const [kind, setKind] = useState<Combatant['kind']>(state ? state.kind : 'PC')
-  const [slots, setSlots] = useState(state?.slots.toString())
-  const [error, setError] = useState('')
-  function submit(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const data = new FormData(event.currentTarget)
-    const values = Object.fromEntries(fields.map(([field]) =>
-      [field, data.get(field) === '' ? null : Number(data.get(field))]))
-    const result = combatSchema.safeParse({
-      ...values, kind, slots: Number(data.get('slots')),
-      wounds: state?.wounds ?? pendingWounds(Number(data.get('wounds'))),
-      statuses: state?.statuses ?? [],
-    })
-    if (result.success) save(result.data)
-    else setError('Check that HP and wounds fit within their limits.')
-  }
-
-  return <form onSubmit={submit}>
-    <p>{state ? 'Set values directly without resolving damage.' : 'Set starting values for this token.'}</p>
-    <div className="row modes" role="group" aria-label="Combatant type">
-      {combatantKinds.map(option =>
-        <button type="button" key={option} aria-pressed={kind === option}
-          onClick={() => setKind(option)}>{option}</button>)}
-    </div>
-    <div className="grid">
-      {fields.map(([field, label]) => <label key={field}>{label}
-        <input type="number" name={field} required={field !== 'number'} max={9999}
-          min={field === 'maxHp' || field === 'number' ? 1 : 0}
-          defaultValue={state?.[field] ?? (['hp', 'maxHp', 'number'].includes(field) ? '' : 0)} />
-      </label>)}
-      <label>Wound slots
-        <input type="number" name="slots" required min={0} max={9999}
-          value={slots ?? (kind ? kindRules[kind].defaultSlots : '')} onChange={event => setSlots(event.target.value)} />
-      </label>
-      {!state && <label>Mortal Wounds<input type="number" name="wounds" required min={0} max={9999} defaultValue={0} /></label>}
-    </div>
-    {error && <p role="alert">{error}</p>}
-    <div className="row">
-      {state && <button type="button" onClick={cancel}>Cancel</button>}
-      <button className="primary">{state ? 'Save values' : 'Start tracking'}</button>
-    </div>
-  </form>
 }
 
 function Resolution({ state, save, demo }: { state: Combatant, save: Save, demo: boolean }) {
