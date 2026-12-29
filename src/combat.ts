@@ -85,5 +85,10 @@ export function previewRawDamage(target: Combatant, raw: number, reduction: numb
   validateAmount(reduction)
   const afterArmor = Math.max(0, raw - reduction)
   const finalDamage = resistance ? Math.floor(afterArmor / 2) : afterArmor
-  return { afterArmor, finalDamage, result: damage(target, finalDamage) }
+  const result = damage(target, finalDamage)
+  const absorbed = target.tempHp - result.tempHp
+  const refills = result.wounds.length - target.wounds.length
+  const hpSpent = target.hp + refills * target.maxHp - result.hp
+  const excess = finalDamage - absorbed - hpSpent
+  return { afterArmor, finalDamage, absorbed, hpSpent, excess, result }
 }

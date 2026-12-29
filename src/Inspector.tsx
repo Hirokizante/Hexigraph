@@ -110,6 +110,7 @@ function Resolution({ state, save, demo }: { state: Combatant, save: Save, demo:
   const preview = mode === 'raw' || !validAmount(value) ? null : heal
     ? { ...state, hp: Math.min(state.maxHp, state.hp + amount) }
     : damage(state, amount)
+  const { submit, disabled } = resolutionForm(state, preview, save)
 
   return <div className="resolution">
     <div className="row modes">
@@ -118,15 +119,11 @@ function Resolution({ state, save, demo }: { state: Combatant, save: Save, demo:
       <button type="button" aria-pressed={heal} onClick={() => setMode('heal')}><Bandage /> Heal</button>
     </div>
     {mode === 'raw' ? <RawDamage state={state} save={save} cancel={() => setMode('final')} /> :
-      <form onSubmit={event => {
-        event.preventDefault()
-        if (preview && changed(state, preview)) save(preview)
-      }}>
+      <form onSubmit={submit}>
         <label htmlFor="amount">{heal ? 'Healing' : 'Final damage after Armor and Resistance'}</label>
         <div className="row">
-          <input id="amount" required type="number" min={1} max={99999} value={value}
-            placeholder="0" onChange={event => setValue(event.target.value)} />
-          <button className="primary" disabled={!preview || !changed(state, preview)}>Apply {heal ? 'healing' : 'damage'}</button>
+          <AmountInput id="amount" value={value} onChange={setValue} />
+          <button className="primary" disabled={disabled}>Apply {heal ? 'healing' : 'damage'}</button>
         </div>
         <output aria-live="polite">
           {preview ? <Outcome result={preview} /> : 'Enter an amount to preview the result.'}
@@ -140,8 +137,21 @@ function validAmount(value: string, min = 1) {
   return value !== '' && Number.isInteger(amount) && amount >= min && amount <= 99999
 }
 
-function changed(state: Combatant, result: Combatant) {
-  return result.hp !== state.hp || result.tempHp !== state.tempHp || result.wounds.length !== state.wounds.length
+function AmountInput({ id, value, onChange, min = 1 }: {
+  id?: string, value: string, onChange: (value: string) => void, min?: number
+}) {
+  return <input id={id} required type="number" min={min} max={99999} value={value}
+    placeholder="0" onChange={event => onChange(event.target.value)} />
+}
+
+function resolutionForm(state: Combatant, result: Combatant | null, save: Save) {
+  const disabled = !result || (result.hp === state.hp && result.tempHp === state.tempHp &&
+    result.wounds.length === state.wounds.length)
+  function submit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!disabled) save(result)
+  }
+  return { submit, disabled }
 }
 
 function Outcome({ result }: { result: Combatant }) {
@@ -161,17 +171,11 @@ function RawDamage({ state, save, cancel }: { state: Combatant, save: Save, canc
     : armor?.mode === 'manual' && validAmount(armor.value, 0) ? Number(armor.value) : null
   const preview = validAmount(value) && reduction !== null
     ? previewRawDamage(state, Number(value), reduction, resistance) : null
-  const absorbed = preview ? state.tempHp - preview.result.tempHp : 0
+  const { submit, disabled } = resolutionForm(state, preview?.result ?? null, save)
 
-  return <form className="raw" onSubmit={event => {
-    event.preventDefault()
-    if (preview && changed(state, preview.result)) save(preview.result)
-  }}>
+  return <form className="raw" onSubmit={submit}>
     <div className="row">
-      <label>Raw damage
-        <input required type="number" min={1} max={99999} value={value}
-          placeholder="0" onChange={event => setValue(event.target.value)} />
-      </label>
+      <label>Raw damage<AmountInput value={value} onChange={setValue} /></label>
       <label className="row resistance">
         <input type="checkbox" checked={resistance} onChange={event => setResistance(event.target.checked)} />
         Resistance (½)
@@ -187,21 +191,21 @@ function RawDamage({ state, save, cancel }: { state: Combatant, save: Save, canc
         onClick={() => setArmor({ mode: 'bypass' })}>Bypass</button>
     </div>}
     {armor?.mode === 'manual' && <label className="row">Armor reduction
-      <input required type="number" min={0} max={99999} value={armor.value}
-        onChange={event => setArmor({ mode: 'manual', value: event.target.value })} />
+      <AmountInput min={0} value={armor.value} onChange={value => setArmor({ mode: 'manual', value })} />
     </label>}
     <output aria-live="polite">
       {armor?.mode === 'roll' && <span className="dice">Armor roll · {armor.dice.join(' + ')} = {reduction}</span>}
       {preview ? <>
         <span>{Number(value)} raw − {reduction} Armor → {preview.afterArmor}</span>
         <strong>{resistance && 'Resistance (½) → '}{preview.finalDamage} final damage</strong>
-        <span>{absorbed} absorbed by temp HP · {preview.finalDamage - absorbed} to HP</span>
+        <span>{preview.absorbed} absorbed by temp HP · {preview.hpSpent} to HP
+          {preview.excess > 0 && ` · ${preview.excess} excess`}</span>
         <Outcome result={preview.result} />
       </> : !validAmount(value) ? 'Enter raw damage.' : 'Resolve Armor to preview the hit.'}
     </output>
     <div className="row">
       <button type="button" onClick={cancel}>Cancel</button>
-      <button className="primary" disabled={!preview || !changed(state, preview.result)}>Apply damage</button>
+      <button className="primary" disabled={disabled}>Apply damage</button>
     </div>
   </form>
 }

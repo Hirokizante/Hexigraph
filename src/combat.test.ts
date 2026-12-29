@@ -5,7 +5,7 @@ describe('raw damage', () => {
   it('subtracts Armor before rounding Resistance down and spends temporary HP once', () => {
     const target = { ...bandit, tempHp: 3 }
     expect(previewRawDamage(target, 20, 5, true)).toEqual({
-      afterArmor: 15, finalDamage: 7,
+      afterArmor: 15, finalDamage: 7, absorbed: 3, hpSpent: 4, excess: 0,
       result: { ...target, hp: 3, tempHp: 0 },
     })
   })
@@ -13,7 +13,7 @@ describe('raw damage', () => {
   it('clamps excess Armor to zero damage before Resistance', () => {
     const target = { ...bandit, tempHp: 3 }
     expect(previewRawDamage(target, 4, 5, true)).toEqual({
-      afterArmor: 0, finalDamage: 0, result: target,
+      afterArmor: 0, finalDamage: 0, absorbed: 0, hpSpent: 0, excess: 0, result: target,
     })
   })
 

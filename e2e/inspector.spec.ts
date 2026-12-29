@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 
 test('the shared manifest opens a working panel and resettable Bandit demo', async ({ request, page, baseURL }) => {
   const response = await request.get('manifest.json', { headers: { Origin: 'https://www.owlbear.rodeo' } })
@@ -72,14 +72,22 @@ test('a manually recorded wound survives HP corrections, healing and clearing Co
   await expect(wound).toBeVisible()
 })
 
+async function setTempHp(page: Page, amount: number) {
+  await page.getByText('Edit', { exact: true }).click()
+  await page.getByLabel('Temp HP').fill(String(amount))
+  await page.getByText('Save values').click()
+}
+
+async function enterRawDamage(page: Page, amount: number) {
+  await page.getByRole('button', { name: 'Raw damage' }).click()
+  await page.getByLabel('Raw damage').fill(String(amount))
+}
+
 test('manual Armor and Resistance preview each step before spending temporary HP', async ({ page }) => {
   await page.goto('./')
-  await page.getByText('Edit', { exact: true }).click()
-  await page.getByLabel('Temp HP').fill('3')
-  await page.getByText('Save values').click()
+  await setTempHp(page, 3)
   await expect(page.getByLabel(/Final damage/)).toBeVisible()
-  await page.getByRole('button', { name: 'Raw damage' }).click()
-  await page.getByLabel('Raw damage').fill('20')
+  await enterRawDamage(page, 20)
   await page.getByText('Manual').click()
   const reduction = page.getByLabel('Armor reduction')
   await reduction.fill('5')
@@ -99,8 +107,7 @@ test('manual Armor and Resistance preview each step before spending temporary HP
 
 test('confirmation uses the previewed Armor dice through spillover', async ({ page }) => {
   await page.goto('./')
-  await page.getByRole('button', { name: 'Raw damage' }).click()
-  await page.getByLabel('Raw damage').fill('12')
+  await enterRawDamage(page, 12)
   await expect(page.getByText('Apply damage')).toBeDisabled()
   await page.evaluate(() => { Math.random = () => 0 })
   await page.getByRole('button', { name: 'Roll 2d6' }).click()
@@ -118,8 +125,7 @@ test('confirmation uses the previewed Armor dice through spillover', async ({ pa
 
 test('bypassing Armor still allows Resistance, and cancelling preserves the Bandit', async ({ page }) => {
   await page.goto('./')
-  await page.getByRole('button', { name: 'Raw damage' }).click()
-  await page.getByLabel('Raw damage').fill('15')
+  await enterRawDamage(page, 15)
   await page.getByText('Bypass').click()
   await page.getByLabel('Resistance').check()
   await expect(page.locator('output')).toContainText('30/30 HP · 0 temp · 1/1 wounds · Standing')
@@ -133,11 +139,8 @@ test('bypassing Armor still allows Resistance, and cancelling preserves the Band
 
 test('fully mitigated hits leave Apply disabled and keep the last edit undoable', async ({ page }) => {
   await page.goto('./')
-  await page.getByText('Edit', { exact: true }).click()
-  await page.getByLabel('Temp HP').fill('3')
-  await page.getByText('Save values').click()
-  await page.getByRole('button', { name: 'Raw damage' }).click()
-  await page.getByLabel('Raw damage').fill('5')
+  await setTempHp(page, 3)
+  await enterRawDamage(page, 5)
   await page.evaluate(() => { Math.random = () => 0.999 })
   await page.getByRole('button', { name: 'Roll 2d6' }).click()
   const preview = page.locator('output')
@@ -146,4 +149,19 @@ test('fully mitigated hits leave Apply disabled and keep the last edit undoable'
   await expect(page.getByText('Apply damage')).toBeDisabled()
   await page.getByText('Undo').click()
   await expect(page.getByText('0', { exact: true })).toBeVisible()
+})
+
+test('a massive hit shows only damage the remaining HP pools can take', async ({ page }) => {
+  await page.goto('./')
+  async function previewHit() {
+    await enterRawDamage(page, 40)
+    await page.getByText('Bypass').click()
+  }
+  await previewHit()
+  await expect(page.locator('output')).toContainText('37 to HP · 3 excess')
+  await page.getByText('Apply damage').click()
+  await expect(page.getByText('NPC · Downed')).toBeVisible()
+  await previewHit()
+  await expect(page.locator('output')).toContainText('0 to HP · 40 excess')
+  await expect(page.getByText('Apply damage')).toBeDisabled()
 })
