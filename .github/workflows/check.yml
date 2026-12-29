@@ -2,6 +2,10 @@ name: Check
 on: [push, pull_request]
 permissions:
   contents: read
+# Keep main builds in order so a slow check cannot publish over a newer release.
+concurrency:
+  group: ${{ github.ref == 'refs/heads/main' && 'github-pages' || github.run_id }}
+  cancel-in-progress: false
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -17,3 +21,22 @@ jobs:
       - run: pnpm check
       - run: pnpm exec playwright install --with-deps --only-shell chromium
       - run: pnpm test:inspector
+      - uses: actions/upload-pages-artifact@v5
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: dist
+
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

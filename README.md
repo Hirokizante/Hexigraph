@@ -60,7 +60,9 @@ pnpm test:inspector
 HEXIGRAPH_URL=https://hirokizante.github.io/Hexigraph/ pnpm test:inspector
 ```
 
-GitHub Pages serves the root of the `gh-pages` branch at `/Hexigraph/`. To publish an update, use a separate checkout of that branch, replace its build files with the contents of the tested `dist/`, keep `.nojekyll`, commit and push that branch. After the Pages deployment succeeds, repeat the hosted checks. Changes to `main` alone do not publish a build.
+Every push to `main` runs the [Check workflow](https://github.com/Hirokizante/Hexigraph/actions/workflows/check.yml). Once lint, unit tests, type checking, the production build and browser checks pass, GitHub Actions publishes the tested `dist/` directory to [GitHub Pages](https://hirokizante.github.io/Hexigraph/). Pull requests and other branches run checks only. If checks fail, the previous deployment stays live.
+
+The repository uses **Settings → Pages → GitHub Actions** as its publishing source. The `github-pages` environment allows deployments from `main`. To verify a release, run the hosted browser checks above after the deployment succeeds.
 
 ## Roadmap
 
