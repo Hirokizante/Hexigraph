@@ -61,7 +61,7 @@ pnpm test     # combat and token metadata tests
 pnpm preview  # serve the last build locally
 ```
 
-The React panel uses the Owlbear Rodeo SDK. Combat rules live in [combat.ts](src/combat.ts), metadata validation in [tokens.ts](src/tokens.ts) and room access in [owlbear.ts](src/owlbear.ts). The standalone demo and the extension share the same inspector.
+The React panel uses the Owlbear Rodeo SDK. Combat rules live in [combat.ts](src/combat.ts), token metadata validation in [tokens.ts](src/tokens.ts) and selection and permission checks in [owlbear.ts](src/owlbear.ts). [placement.ts](src/placement.ts) handles scene counters, placement writes and verification. The standalone demo and the extension share the same inspector.
 
 ### Browser checks and publishing
 

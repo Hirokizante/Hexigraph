@@ -49,6 +49,7 @@ function sameIds(ids: string[], other: string[] = []) {
 
 export function watchSelection(show: (value: Target[] | string) => void, onSceneChange: () => void) {
   let refreshSequence = 0
+  let sceneVersion = 0
   let accessVersion = 0
   let active: Awaited<ReturnType<typeof readSelection>> | undefined
   let disposed = false
@@ -101,6 +102,7 @@ export function watchSelection(show: (value: Target[] | string) => void, onScene
 
   async function apply(review: Review) {
     const initialAccess = accessVersion
+    const initialScene = sceneVersion
     const expected = active
     function checkAccess() {
       if (initialAccess !== accessVersion) throw new Error('Access changed. Review the selection.')
@@ -111,9 +113,19 @@ export function watchSelection(show: (value: Target[] | string) => void, onScene
       if (!expected || !sameIds(expected.ids, selection.ids) || expected.gm !== selection.gm) {
         throw new Error('Selection or permissions changed. Review the selection.')
       }
+      // Drop newly concealed rows before any item events from our own write.
+      active = selection
+      show(selection.targets)
       return new Map(selection.targets.map(target => [target.id, target]))
     }
-    return applyPlacement(review, readCurrent, checkAccess)
+    const outcomes = await applyPlacement(review, readCurrent, checkAccess)
+    if (initialAccess !== accessVersion) {
+      const current = await readSelection().catch(() => undefined)
+      if (!expected || !current || sceneVersion !== initialScene || !sameIds(expected.ids, current.ids)) {
+        throw new Error('Placement unconfirmed. Check the original selection before retrying.')
+      }
+    }
+    return outcomes
   }
 
   OBR.onReady(() => {
@@ -126,6 +138,7 @@ export function watchSelection(show: (value: Target[] | string) => void, onScene
       }),
       OBR.room.onPermissionsChange(recheck),
       OBR.scene.onReadyChange(ready => {
+        sceneVersion++
         onSceneChange()
         if (ready) recheck()
         else clear('Open a scene to inspect a character.')

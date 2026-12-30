@@ -3,36 +3,46 @@ import { z } from 'zod'
 import { place, type Preset } from './presets'
 import { conflictingNumbers, inspect, prepare, writeDraft, type Target, type CombatRecord } from './tokens'
 
-const counter = z.strictObject({ last: z.int().positive().max(9999), operation: z.uuid() })
+const conflict = 'Numbering conflict. Reopen Presets and review the numbers again.'
+const numberSchema = z.int().positive().max(9999)
 
-async function readCounter(key: string) {
-  const value = (await OBR.scene.getMetadata())[key]
-  if (value === undefined) return { last: 0, operation: null }
-  const result = counter.safeParse(value)
-  if (!result.success) throw new Error('Cannot read NPC numbering for this preset.')
-  return result.data
+// A delayed writer must never replace a larger reservation. Each operation
+// retires only the keys it reviewed. Racing keys survive until the next review.
+async function readCounter(prefix: string) {
+  const metadata = await OBR.scene.getMetadata()
+  const keys = Object.keys(metadata).filter(k => k.startsWith(prefix) && metadata[k] !== undefined).sort()
+  let last = 0
+  for (const key of keys) {
+    const number = numberSchema.safeParse(metadata[key])
+    if (!number.success) throw new Error('Cannot read NPC numbering for this preset.')
+    last = Math.max(last, number.data)
+  }
+  return { last, keys }
 }
 
-const conflict = 'Numbering conflict. Reopen Presets and review the numbers again.'
-
-async function checkCounter(key: string, expected: Awaited<ReturnType<typeof readCounter>>) {
-  const current = await readCounter(key)
-  if (current.last !== expected.last || current.operation !== expected.operation) throw new Error(conflict)
+async function checkCounter(prefix: string, expected: Awaited<ReturnType<typeof readCounter>>, retired: string[] = []) {
+  const current = await readCounter(prefix)
+  // A JSON round trip may omit undefined updates. Ignore only known older keys.
+  const keys = current.keys.filter(key => !retired.includes(key))
+  if (current.last !== expected.last || JSON.stringify(keys) !== JSON.stringify(expected.keys)) throw new Error(conflict)
 }
 
 export async function reviewPlacement(preset: Preset, targets: Target[]) {
-  const key = 'com.hirokizante.hexigraph/numbers/' + preset.id
-  const previous = preset.vitals.kind === 'NPC' ? await readCounter(key) : null
+  const prefix = 'com.hirokizante.hexigraph/numbers/' + preset.id + '/'
+  const previous = preset.vitals.kind === 'NPC' ? await readCounter(prefix) : null
   let last = previous?.last ?? 0
-  const rows = targets.map(target => ({
-    target, number: previous && target.editable ? ++last : null,
-  }))
+  const occupied = previous ? conflictingNumbers(await OBR.scene.items.getItems(), preset.id) : null
+  const rows = targets.map(target => {
+    if (!occupied || !target.editable) return { target, number: null }
+    do { last++ } while (occupied.has(last))
+    return { target, number: last }
+  })
   if (last > 9999) throw new Error('This preset has run out of NPC numbers in this scene.')
-  return { preset, rows, key, previous, last }
+  return { preset, rows, prefix, previous, last }
 }
 
 export type Review = Awaited<ReturnType<typeof reviewPlacement>>
-export type Outcome = { id: string, message: string, operation?: string }
+export type PlacementOutcome = { id: string, message: string, operation?: string }
 
 function skipReason(target: Target, fresh?: Target) {
   if (!target.editable) return target.readOnlyReason ?? 'Read only.'
@@ -45,9 +55,9 @@ export async function applyPlacement(
   review: Review, readCurrent: () => Promise<Map<string, Target>>, checkAccess: () => void,
 ) {
   const current = await readCurrent()
-  const { rows, preset, key, previous, last } = review
+  const { rows, preset, prefix, previous, last } = review
   const changes = new Map<string, { target: Target, next: CombatRecord }>()
-  const results = new Map<string, Outcome>()
+  const results = new Map<string, PlacementOutcome>()
   function skip(id: string, reason: string) {
     results.set(id, { id, message: 'Skipped · ' + reason })
   }
@@ -63,15 +73,17 @@ export async function applyPlacement(
   }
   if (!changes.size) return [...results.values()]
   const proposed = new Map<number, string>()
-  const reserved = { last, operation: crypto.randomUUID() }
+  const key = prefix + crypto.randomUUID()
+  const reserved = { last, keys: [key] }
   if (previous) {
     for (const [id, { next }] of changes) proposed.set(next.state.number!, id)
     const items = await OBR.scene.items.getItems()
     if (conflictingNumbers(items, preset.id, proposed).size) throw new Error(conflict)
-    await checkCounter(key, previous)
+    await checkCounter(prefix, previous)
     checkAccess()
-    await OBR.scene.setMetadata({ [key]: reserved })
-    await checkCounter(key, reserved)
+    const retired = Object.fromEntries(previous.keys.map(k => [k, undefined]))
+    await OBR.scene.setMetadata({ ...retired, [key]: last })
+    await checkCounter(prefix, reserved, previous.keys)
     const latest = await readCurrent()
     for (const [id, { target }] of changes) {
       const reason = skipReason(target, latest.get(id))
@@ -104,8 +116,7 @@ export async function applyPlacement(
   }
   const saved = await OBR.scene.items.getItems(previous ? undefined : ids).catch(() => [])
   const conflicts = conflictingNumbers(saved, preset.id, proposed)
-  const lostReservation = previous && await checkCounter(key, reserved).then(() => false, () => true)
-  checkAccess()
+  const lostReservation = previous && await checkCounter(prefix, reserved, previous.keys).then(() => false, () => true)
   for (const item of saved) {
     const next = changes.get(item.id)?.next
     try {

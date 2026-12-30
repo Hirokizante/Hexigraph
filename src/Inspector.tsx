@@ -9,23 +9,23 @@ import {
 } from './combat'
 import { Setup, Presets } from './Setup'
 import { PresetConflict, readPresets, type Preset } from './presets'
-import type { Outcome, Review } from './placement'
+import type { PlacementOutcome, Review } from './placement'
 import type { Target } from './tokens'
 
 type Save = (state: Combatant) => void
 interface Props {
   targets: Target[]
-  apply: (review: Review) => Promise<Outcome[] | undefined>
+  apply: (review: Review) => Promise<void>
+  results?: PlacementOutcome[]
   save: Save
   undo?: () => void
   busy: boolean
   demo: boolean
 }
 
-export function Inspector({ targets, apply, save, undo, busy, demo }: Props) {
+export function Inspector({ targets, apply, results, save, undo, busy, demo }: Props) {
   const target = targets[0]!
   const group = targets.length > 1
-  const [results, setResults] = useState<Outcome[]>()
   const state = target.record?.state
   const [editing, setEditing] = useState(!state)
   const [presets, setPresets] = useState<Preset[]>()
@@ -54,17 +54,16 @@ export function Inspector({ targets, apply, save, undo, busy, demo }: Props) {
       {!group && undo && !presets && target.editable && !editing && <button disabled={busy} onClick={undo}><Undo2 /> Undo</button>}
       {!group && state && !presets && target.editable && !editing && <button disabled={busy} onClick={() => setEditing(true)}><Pencil /> Edit</button>}
     </div>
+    {!group && results && results.length > 1 &&
+      <p role="status">{results.find(r => r.id === target.id)?.message}</p>}
     {storageError && <p role="alert">{storageError}</p>}
     {!group && !target.editable && <p>Read only. {target.readOnlyReason}</p>}
     {!group && !state && !target.editable && <p>This token has no Hexigraph data.</p>}
     <fieldset disabled={busy || (!group && !target.editable)}>
       {presets ? <Presets onPresets={updatePresets} targets={targets} presets={presets} save={save} close={() => setPresets(undefined)}
         apply={async review => {
-          const outcomes = await apply(review)
-          if (outcomes) {
-            setResults(outcomes)
-            setPresets(undefined)
-          }
+          await apply(review)
+          setPresets(undefined)
         }} /> :
         group ? <ul className="selection" aria-live="polite">{targets.map(t => {
           const detail = results?.find(r => r.id === t.id)?.message ?? t.readOnlyReason

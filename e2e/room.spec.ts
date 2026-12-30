@@ -11,7 +11,13 @@ const room = {
   permissions: ['CHARACTER_UPDATE'], items: [token],
 }
 declare global {
-  interface Window { room: typeof room, ignoreUpdates?: string[] }
+  interface Window {
+    room: typeof room
+    ignoreUpdates?: string[]
+    hideOnUpdate?: string
+    concurrentReservation?: Record<string, unknown>
+    jsonMetadata?: boolean
+  }
 }
 
 async function openPanel(page: Page, state = room) {
@@ -39,12 +45,17 @@ async function connectHost(page: Page, state: typeof room) {
         OBR_SCENE_ITEMS_GET_ALL_ITEMS: { items },
         OBR_SCENE_ITEMS_GET_ITEMS: { items: items.filter(item => data.ids?.includes(item.id)) },
       }
-      if (id === 'OBR_SCENE_SET_METADATA') Object.assign(window.room.metadata, data.update)
+      if (id === 'OBR_SCENE_SET_METADATA') {
+        const patch = window.jsonMetadata ? JSON.parse(JSON.stringify(data.update)) : data.update
+        Object.assign(window.room.metadata, window.concurrentReservation, patch)
+      }
       if (id === 'OBR_SCENE_ITEMS_UPDATE_ITEMS') {
         for (const update of data.updates) {
           if (window.ignoreUpdates?.includes(update.id)) continue
           Object.assign(items.find(item => item.id === update.id)!, update)
         }
+        const hidden = items.find(item => item.id === window.hideOnUpdate)
+        if (hidden) hidden.visible = false
         panel.postMessage({ id: 'OBR_SCENE_ITEMS_EVENT_CHANGE', data: { items } })
       }
       panel.postMessage({ id: id + '_RESPONSE' + nonce, data: responses[id] })
@@ -666,6 +677,7 @@ test('six placements get independent identities and the next reinforcement gets 
   await page.reload()
   const items = [...saved.items.filter(item => item.id !== 'b'), { ...token, id: 'g' }]
   await embedPanel(page, { ...saved, items, selection: ['g'] })
+  await page.evaluate(() => { window.jsonMetadata = true })
   await panel.getByText('Presets', { exact: true }).click()
   await panel.getByRole('button', { name: 'Bandit NPC' }).click()
   await expect(panel.getByText(/Bandit 7/)).toBeVisible()
@@ -748,9 +760,7 @@ test('a stale numbering preview cannot overwrite another placement even after it
   await panel.getByRole('button', { name: 'Bandit NPC' }).click()
   await expect(panel.getByRole('listitem').first()).toContainText('Bandit 7')
   const newer = await page.evaluate(() => {
-    const counter = Object.values(window.room.metadata)[0] as { last: number, operation: string }
-    counter.last = 9
-    counter.operation = crypto.randomUUID()
+    window.room.metadata[Object.keys(window.room.metadata)[0]!] = 9
     return window.room.metadata
   })
   await panel.getByText('Apply preset').click()
@@ -830,4 +840,79 @@ test('hiding a target during review removes its name and count, then fog removes
   })
   await expect(panel.getByRole('status')).toContainText(/fog/)
   await expect(panel.locator('body')).not.toContainText(/Scout|selected|Bandit/)
+})
+
+test('a concealed target at commit is omitted and the remaining group still sees its outcomes', async ({ page }) => {
+  const panel = await reviewScouts(page)
+  await page.evaluate(() => { window.room.items[1]!.visible = false })
+  await panel.getByText('Apply preset').click()
+  await expect(panel.getByRole('heading', { name: '5 selected' })).toBeVisible()
+  await expect(panel.locator('body')).not.toContainText(/Scout b|6 selected/)
+  await expect(panel.getByRole('listitem').filter({ hasText: 'Applied' })).toHaveCount(5)
+  expect((await readCombatants(page)).map(s => s?.number)).toEqual([1, undefined, 3, 4, 5, 6])
+})
+
+test('a delayed smaller reservation cannot lower the last number after all six NPCs are deleted', async ({ page }) => {
+  const panel = await reviewScouts(page)
+  await panel.getByText('Apply preset').click()
+  await expect(panel.getByRole('listitem').last()).toContainText('Applied Bandit 6')
+  const larger = await page.evaluate(() => window.room.metadata)
+  await page.reload()
+  await embedPanel(page, { ...room, role: 'GM' })
+  await panel.getByText('Presets', { exact: true }).click()
+  await panel.getByRole('button', { name: 'Bandit NPC' }).click()
+  await expect(panel.getByText(/Bandit 1/)).toBeVisible()
+  // The other panel finishes its placement before this delayed update reaches the host.
+  await page.evaluate(larger => { window.concurrentReservation = larger }, larger)
+  await panel.getByText('Apply preset').click()
+  await expect(panel.getByRole('alert')).toContainText(/numbering conflict/i)
+  const saved = await page.evaluate(() => window.room)
+  await page.reload()
+  await embedPanel(page, saved)
+  await panel.getByText('Presets', { exact: true }).click()
+  await panel.getByRole('button', { name: 'Bandit NPC' }).click()
+  await expect(panel.getByText(/Bandit 7/)).toBeVisible()
+})
+
+test('the preview skips an occupied number after a manual correction', async ({ page }) => {
+  const panel = await saveScout(page, { ...room, items: scouts, role: 'GM' }, 'Bandit')
+  await panel.getByText('Apply preset').click()
+  await panel.getByText('Edit', { exact: true }).click()
+  await panel.getByLabel('NPC #').fill('2')
+  await panel.getByText('Save values').click()
+  await expect(panel.getByRole('heading', { name: 'Scout a 2' })).toBeVisible()
+  await selectTokens(page, ['b', 'c'])
+  await panel.getByText('Presets', { exact: true }).click()
+  await panel.getByRole('button', { name: 'Bandit NPC' }).click()
+  await expect(panel.getByRole('listitem').first()).toContainText('Bandit 3')
+  await panel.getByText('Apply preset').click()
+  await expect(panel.getByRole('listitem').last()).toContainText('Applied Bandit 4')
+  expect((await readCombatants(page)).slice(0, 3).map(s => s?.number)).toEqual([2, 3, 4])
+})
+
+test('an announced change to a reviewed target invalidates the group preview', async ({ page }) => {
+  const panel = await reviewScouts(page)
+  await expect(panel.getByText('Apply preset')).toBeEnabled()
+  await page.evaluate(() => {
+    const items = window.room.items
+    items[0]!.name = 'Banner'
+    items[0]!.layer = 'PROP'
+    document.querySelector('iframe')!.contentWindow!.postMessage({ id: 'OBR_SCENE_ITEMS_EVENT_CHANGE', data: { items } })
+  })
+  await expect(panel.getByRole('listitem').first()).toContainText(/Banner.*character image/)
+  await expect(panel.getByText('Apply preset')).toHaveCount(0)
+  expect(await page.evaluate(() => window.room.metadata)).toEqual({})
+})
+
+test('a hide during the host write preserves results only for still-visible targets', async ({ page }) => {
+  const panel = await reviewScouts(page)
+  await page.evaluate(() => {
+    window.hideOnUpdate = 'b'
+    window.ignoreUpdates = ['c']
+  })
+  await panel.getByText('Apply preset').click()
+  await expect(panel.getByRole('heading', { name: '5 selected' })).toBeVisible()
+  await expect(panel.locator('body')).not.toContainText('Scout b')
+  await expect(panel.getByRole('listitem').filter({ hasText: 'Applied' })).toHaveCount(4)
+  await expect(panel.getByRole('listitem').nth(1)).toContainText('Unconfirmed')
 })
