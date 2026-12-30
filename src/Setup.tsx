@@ -1,14 +1,18 @@
-import { useState, type SubmitEvent } from 'react'
+import { useEffect, useState, type SubmitEvent } from 'react'
 import { combatantKinds, combatSchema, formatRounds, kindRules, pendingWounds, type Combatant } from './combat'
-import { deletePreset, place, readPresets, savePreset, type Preset } from './presets'
+import { deletePreset, readPresets, savePreset, type Preset } from './presets'
+import { reviewPlacement, type Review } from './placement'
+import type { Target } from './tokens'
 
 type UpdatePresets = (change: () => Preset[]) => boolean
 
-export function Presets({ presets, close, save, current, onPresets }: {
+export function Presets({ targets, presets, close, save, apply, onPresets }: {
   onPresets: UpdatePresets
-  current?: Combatant
+  targets: Target[]
+  apply: (review: Review) => void
   presets: Preset[], close: () => void, save: (state: Combatant) => void,
 }) {
+  const current = targets.length === 1 ? targets[0]?.record?.state : undefined
   const [selectedId, select] = useState<string>()
   const selected = presets.find(p => p.id === selectedId)
   const [action, setAction] = useState<'edit' | 'delete'>()
@@ -51,16 +55,51 @@ export function Presets({ presets, close, save, current, onPresets }: {
         <button onClick={() => setAction('edit')}>Edit preset</button>
         <button onClick={() => setAction('delete')}>Delete preset</button>
       </div>
-      {current && <p>Replacing this combatant clears its number and statuses.</p>}
-      <div className="row">
-        <button className="primary" onClick={() => {
-          if (onPresets(() => readPresets(selected))) save(place(selected))
-        }}>
-          {current ? 'Replace combatant' : 'Apply preset'}
-        </button>
-      </div>
+      <Placement key={selected.id} preset={selected} targets={targets} apply={review => {
+        if (onPresets(() => readPresets(selected))) apply(review)
+      }} />
     </>}
   </section>
+}
+
+function mixedFields(targets: Target[]) {
+  const fields = {
+    hp: 'HP', maxHp: 'Max HP', tempHp: 'Temp HP', armor: 'Armor', evasion: 'Evasion',
+    kind: 'type', number: 'NPC number', slots: 'wound slots', wounds: 'wounds', statuses: 'statuses',
+  }
+  const mixed = (Object.keys(fields) as Array<keyof typeof fields>).filter(field =>
+    new Set(targets.map(t => JSON.stringify(t.record?.state[field]))).size > 1)
+  return mixed.map(field => fields[field]).join(', ')
+}
+
+function Placement({ preset, targets, apply }: {
+  preset: Preset, targets: Target[], apply: (review: Review) => void,
+}) {
+  const [review, setReview] = useState<Review>()
+  const [error, setError] = useState('')
+  useEffect(() => {
+    reviewPlacement(preset, targets).then(setReview, e => setError(e.message || 'Cannot preview placement.'))
+  }, [preset])
+  if (error) return <p role="alert">{error}</p>
+  if (!review) return <p>Checking selection…</p>
+  const eligible = review.rows.map(row => row.target).filter(t => t.editable)
+  const replacing = eligible.some(target => target.record)
+  const mixed = mixedFields(eligible)
+  return <>
+    {mixed && <p>Mixed values · {mixed}</p>}
+    <ul className="selection">{review.rows.map(({ target, number }) => <li key={target.id}>
+      {target.name}{target.editable ? <> → <strong>{preset.name}{number && ' ' + number}</strong>
+        {targets.length > 1 && target.record &&
+          <Summary title="Replace" state={target.record.state} details={target.record.state.placement} />}
+      </> : <span> · Skip · {target.readOnlyReason}</span>}
+    </li>)}</ul>
+    {replacing && <p>Replacing a combatant clears its previous number and statuses.</p>}
+    <div className="row">
+      <button className="primary" disabled={!eligible.length} onClick={() => apply(review)}>
+        {replacing && targets.length === 1 ? 'Replace combatant' : 'Apply preset'}
+      </button>
+    </div>
+  </>
 }
 
 function Summary({ title, state, details }: {

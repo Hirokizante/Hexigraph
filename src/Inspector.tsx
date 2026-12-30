@@ -9,18 +9,23 @@ import {
 } from './combat'
 import { Setup, Presets } from './Setup'
 import { PresetConflict, readPresets, type Preset } from './presets'
+import type { Outcome, Review } from './placement'
 import type { Target } from './tokens'
 
 type Save = (state: Combatant) => void
 interface Props {
-  target: Target
+  targets: Target[]
+  apply: (review: Review) => Promise<Outcome[] | undefined>
   save: Save
   undo?: () => void
   busy: boolean
   demo: boolean
 }
 
-export function Inspector({ target, save, undo, busy, demo }: Props) {
+export function Inspector({ targets, apply, save, undo, busy, demo }: Props) {
+  const target = targets[0]!
+  const group = targets.length > 1
+  const [results, setResults] = useState<Outcome[]>()
   const state = target.record?.state
   const [editing, setEditing] = useState(!state)
   const [presets, setPresets] = useState<Preset[]>()
@@ -43,17 +48,28 @@ export function Inspector({ target, save, undo, busy, demo }: Props) {
   }
   return <article aria-busy={busy}>
     <div className="row">
-      <h1>{target.name}{state?.number && <b> {state.number}</b>}</h1>
-      {!demo && target.editable && !presets &&
+      {group ? <h1>{targets.length} selected</h1> : <h1>{target.name}{state?.number && <b> {state.number}</b>}</h1>}
+      {!demo && (group || target.editable) && !presets &&
         <button disabled={busy} onClick={() => updatePresets(readPresets)}>Presets</button>}
-      {undo && !presets && target.editable && !editing && <button disabled={busy} onClick={undo}><Undo2 /> Undo</button>}
-      {state && !presets && target.editable && !editing && <button disabled={busy} onClick={() => setEditing(true)}><Pencil /> Edit</button>}
+      {!group && undo && !presets && target.editable && !editing && <button disabled={busy} onClick={undo}><Undo2 /> Undo</button>}
+      {!group && state && !presets && target.editable && !editing && <button disabled={busy} onClick={() => setEditing(true)}><Pencil /> Edit</button>}
     </div>
     {storageError && <p role="alert">{storageError}</p>}
-    {!target.editable && <p>Read only. {target.readOnlyReason}</p>}
-    {!state && !target.editable && <p>This token has no Hexigraph data.</p>}
-    <fieldset disabled={busy || !target.editable}>
-      {presets ? <Presets onPresets={updatePresets} current={state} presets={presets} save={save} close={() => setPresets(undefined)} /> :
+    {!group && !target.editable && <p>Read only. {target.readOnlyReason}</p>}
+    {!group && !state && !target.editable && <p>This token has no Hexigraph data.</p>}
+    <fieldset disabled={busy || (!group && !target.editable)}>
+      {presets ? <Presets onPresets={updatePresets} targets={targets} presets={presets} save={save} close={() => setPresets(undefined)}
+        apply={async review => {
+          const outcomes = await apply(review)
+          if (outcomes) {
+            setResults(outcomes)
+            setPresets(undefined)
+          }
+        }} /> :
+        group ? <ul className="selection" aria-live="polite">{targets.map(t => {
+          const detail = results?.find(r => r.id === t.id)?.message ?? t.readOnlyReason
+          return <li key={t.id}>{t.name}{detail && <span> · {detail}</span>}</li>
+        })}</ul> :
         editing && target.editable ? <Setup state={state} save={save} cancel={() => setEditing(false)}
           name={target.name} onPresets={demo ? undefined : updatePresets} /> :
         state && <>

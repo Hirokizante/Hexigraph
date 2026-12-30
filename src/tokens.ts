@@ -17,6 +17,7 @@ const storedRecord = z.discriminatedUnion('version', [legacySchema, recordSchema
 export type CombatRecord = z.infer<typeof recordSchema>
 export interface Target {
   id: string
+  creator?: string
   name: string
   record: z.infer<typeof storedRecord> | null
   editable: boolean
@@ -68,4 +69,18 @@ export function writeDraft(item: Token | undefined, expected: Target, next: Comb
     throw new Error('Token changed. Review the latest values and try again.')
   }
   item.metadata[key] = next
+}
+
+// Check uniqueness across the scene without returning concealed token details.
+export function conflictingNumbers(items: Token[], presetId: string, proposed: Map<number, string>) {
+  const conflicts = new Set<number>()
+  for (const item of items) {
+    const value = item.metadata[key]
+    if (value === undefined) continue
+    const state = storedRecord.safeParse(value).data?.state
+    if (state?.placement?.presetId !== presetId || !state.number) continue
+    const owner = proposed.get(state.number)
+    if (owner !== undefined && owner !== item.id) conflicts.add(state.number)
+  }
+  return conflicts
 }

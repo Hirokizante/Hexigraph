@@ -1,7 +1,7 @@
 import { place } from './presets'
 import { describe, expect, it } from 'vitest'
 import { bandit, damage } from './combat'
-import { inspect, key, prepare, writeDraft, type Target } from './tokens'
+import { conflictingNumbers, inspect, key, prepare, writeDraft, type Target } from './tokens'
 
 const target: Target = { id: 'a', name: 'Bandit', record: null, editable: true }
 function token() {
@@ -109,4 +109,15 @@ it('placing a PC twice keeps the character and preset but gives each token its o
   writeDraft(first, selected, prepare(selected, damage(record.state, 4)))
   expect(inspect(first)?.state).toMatchObject({ hp: 3, placement: identity })
   expect(inspect(second)?.state).toMatchObject(preset.vitals)
+})
+
+it('a number on a concealed placement still conflicts only within its preset', () => {
+  const presetId = crypto.randomUUID()
+  const record = prepare(target, bandit)
+  record.state.placement!.presetId = presetId
+  const hidden = { ...token(), visible: false, metadata: { [key]: record } }
+  expect(conflictingNumbers([hidden], presetId, new Map([[4, 'other']]))).toEqual(new Set([4]))
+  expect(conflictingNumbers([hidden], presetId, new Map([[4, target.id]]))).toEqual(new Set())
+  expect(conflictingNumbers([hidden], crypto.randomUUID(), new Map([[4, 'other']]))).toEqual(new Set())
+  expect(conflictingNumbers([hidden], presetId, new Map([[5, 'other']]))).toEqual(new Set())
 })

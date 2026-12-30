@@ -7,11 +7,11 @@ const token = {
   createdUserId: 'gm', metadata: {} as Record<string, unknown>,
 }
 const room = {
-  ready: true, filled: false, selection: ['a'], role: 'PLAYER',
+  ready: true, filled: false, metadata: {} as Record<string, unknown>, selection: ['a'], role: 'PLAYER',
   permissions: ['CHARACTER_UPDATE'], items: [token],
 }
 declare global {
-  interface Window { room: typeof room }
+  interface Window { room: typeof room, ignoreUpdates?: string[] }
 }
 
 async function openPanel(page: Page, state = room) {
@@ -31,6 +31,7 @@ async function connectHost(page: Page, state: typeof room) {
       const { ready, selection, role, permissions, items, filled } = window.room
       const responses: Record<string, unknown> = {
         OBR_SCENE_IS_READY: { ready },
+        OBR_SCENE_GET_METADATA: { metadata: window.room.metadata },
         OBR_PLAYER_GET_SELECTION: { selection },
         OBR_PLAYER_GET_ROLE: { role },
         OBR_ROOM_GET_PERMISSIONS: { permissions },
@@ -38,8 +39,10 @@ async function connectHost(page: Page, state: typeof room) {
         OBR_SCENE_ITEMS_GET_ALL_ITEMS: { items },
         OBR_SCENE_ITEMS_GET_ITEMS: { items: items.filter(item => data.ids?.includes(item.id)) },
       }
+      if (id === 'OBR_SCENE_SET_METADATA') Object.assign(window.room.metadata, data.update)
       if (id === 'OBR_SCENE_ITEMS_UPDATE_ITEMS') {
         for (const update of data.updates) {
+          if (window.ignoreUpdates?.includes(update.id)) continue
           Object.assign(items.find(item => item.id === update.id)!, update)
         }
         panel.postMessage({ id: 'OBR_SCENE_ITEMS_EVENT_CHANGE', data: { items } })
@@ -354,13 +357,14 @@ test('a GM can save manual NPC setup without tracking and reopen it after a pane
   await expect(panel.getByText(/2 Armor.*14 Evasion.*0\/0 wounds/)).toBeVisible()
 })
 
-async function saveScout(page: Page, state = { ...room, role: 'GM' }) {
+async function saveScout(page: Page, state = { ...room, role: 'GM' }, name = 'Scout') {
   const panel = await embedPanel(page, state)
   await fillStartingVitals(panel)
   await panel.getByRole('button', { name: 'NPC', exact: true }).click()
   await panel.getByText('Save as preset').click()
+  await panel.getByLabel('Preset name').fill(name)
   await panel.getByText('Save preset').click()
-  await panel.getByRole('button', { name: 'Scout NPC' }).click()
+  await panel.getByRole('button', { name: name + ' NPC' }).click()
   return panel
 }
 
@@ -614,3 +618,216 @@ for (const action of ['Save preset', 'Apply preset']) {
     await expect(library.getByRole('button', { name: 'Scout NPC' })).toHaveCount(0)
   })
 }
+
+const scouts = Array.from('abcdef', id => ({ ...token, id, name: 'Scout ' + id, metadata: {} as Record<string, unknown> }))
+async function selectTokens(page: Page, selection: string[]) {
+  await page.evaluate(selection => {
+    window.room.selection = selection
+    const player = { selection, role: window.room.role }
+    document.querySelector('iframe')!.contentWindow!.postMessage({ id: 'OBR_PLAYER_EVENT_CHANGE', data: { player } })
+  }, selection)
+}
+
+async function reviewScouts(page: Page, state = { ...room, items: scouts, role: 'GM' }) {
+  const panel = await saveScout(page, state, 'Bandit')
+  await selectTokens(page, state.items.map(item => item.id))
+  await panel.getByRole('button', { name: 'Presets', exact: true }).click()
+  await panel.getByRole('button', { name: 'Bandit NPC' }).click()
+  return panel
+}
+
+test('reviewing six NPCs shows each proposed number and cancel leaves the scene untouched', async ({ page }) => {
+  const panel = await reviewScouts(page)
+  for (const [index, scout] of scouts.entries()) {
+    await expect(panel.getByRole('listitem').nth(index)).toContainText(scout.name + ' → Bandit ' + (index + 1))
+  }
+  await panel.getByText('Cancel').click()
+  await expect(panel.getByText('Apply preset')).toHaveCount(0)
+  expect(await page.evaluate(() => window.room.items)).toEqual(scouts)
+  expect(await page.evaluate(() => window.room.metadata)).toEqual({})
+})
+
+const readCombatants = (page: Page) => page.evaluate(() => window.room.items.map(item =>
+  (item.metadata['com.hirokizante.hexigraph/combat'] as CombatRecord | undefined)?.state))
+
+test('six placements get independent identities and the next reinforcement gets 7 after deletion and reload', async ({ page }) => {
+  const panel = await reviewScouts(page)
+  await panel.getByText('Apply preset').click()
+  await expect(panel.getByRole('listitem').filter({ hasText: 'Applied' })).toHaveCount(6)
+  const placed = await readCombatants(page)
+  expect(placed.map(s => s?.number)).toEqual([1, 2, 3, 4, 5, 6])
+  expect(new Set(placed.map(s => s!.placement!.instanceId)).size).toBe(6)
+  expect(new Set(placed.map(s => s!.placement!.characterId)).size).toBe(6)
+  await selectTokens(page, ['d'])
+  await panel.getByLabel(/Final damage/).fill('2')
+  await panel.getByText('Apply damage').click()
+  await expect(panel.getByText('5 / 30')).toBeVisible()
+  const saved = await page.evaluate(() => window.room)
+  await page.reload()
+  const items = [...saved.items.filter(item => item.id !== 'b'), { ...token, id: 'g' }]
+  await embedPanel(page, { ...saved, items, selection: ['g'] })
+  await panel.getByText('Presets', { exact: true }).click()
+  await panel.getByRole('button', { name: 'Bandit NPC' }).click()
+  await expect(panel.getByText(/Bandit 7/)).toBeVisible()
+  await panel.getByText('Apply preset').click()
+  await expect(panel.getByText('7 / 30')).toBeVisible()
+  const after = await readCombatants(page)
+  expect(after.map(s => s?.number)).toEqual([1, 3, 4, 5, 6, 7])
+  expect(after.map(s => s?.hp)).toEqual([7, 7, 5, 7, 7, 7])
+})
+
+test('a mixed selection previews replacements and visible skips without disclosing a hidden character', async ({ page }) => {
+  const owned = { ...token, createdUserId: 'player' }
+  const tracked = { version: 2, revision: 1, operation: 'old', state: {
+    kind: 'PC', hp: 2, maxHp: 10, tempHp: 0, armor: 1, evasion: 9, slots: 1, wounds: [],
+    number: null, statuses: [{ name: 'Poisoned', stacks: 1, rounds: 2 }],
+  } }
+  const items = [
+    owned, { ...token, id: 'b', name: 'Ambush', visible: false },
+    { ...owned, id: 'c', name: 'Guard', metadata: { 'com.hirokizante.hexigraph/combat': tracked } },
+    { ...token, id: 'd', name: 'Rival' }, { ...owned, id: 'e', name: 'Tree', layer: 'PROP' },
+    { ...owned, id: 'f', name: 'Future', metadata: { 'com.hirokizante.hexigraph/combat': { version: 99 } } },
+  ]
+  const panel = await reviewScouts(page, { ...room, permissions: [...room.permissions, 'CHARACTER_OWNER_ONLY'], items })
+  const rows = panel.getByRole('listitem')
+  await expect(rows).toHaveCount(5)
+  await expect(panel.getByText(/Mixed/)).toBeVisible()
+  await expect(rows.nth(1)).toContainText('Guard → Bandit 2')
+  await expect(rows.nth(1)).toContainText(/Replace.*2\/10 HP.*Poisoned/)
+  await expect(rows.nth(2)).toContainText(/Rival.*Skip.*Owner Only/)
+  await expect(rows.nth(3)).toContainText(/Tree.*Skip.*character image/)
+  await expect(rows.nth(4)).toContainText(/Future.*Skip.*Unsupported/)
+  await expect(panel.locator('body')).not.toContainText(/Ambush|hidden|6 selected/i)
+  await panel.getByText('Apply preset').click()
+  await expect(rows.filter({ hasText: 'Applied' })).toHaveCount(2)
+  await expect(rows.filter({ hasText: 'Skipped' })).toHaveCount(3)
+  await expect(panel.locator('body')).not.toContainText(/Ambush|hidden|6 selected/i)
+  const after = await page.evaluate(() => window.room.items)
+  for (const i of [1, 3, 4, 5]) expect(after[i]).toEqual(items[i])
+  expect((await readCombatants(page))[2]).toMatchObject({ number: 2, hp: 7, statuses: [] })
+})
+
+test('placement rechecks access and values, reports a partial failure and keeps reviewed numbers', async ({ page }) => {
+  const items = scouts.map(s => ({ ...s, createdUserId: s.id === 'c' ? 'gm' : 'player' }))
+  const panel = await reviewScouts(page, { ...room, items })
+  await expect(panel.getByText('Apply preset')).toBeEnabled()
+  await page.evaluate(() => {
+    window.room.permissions.push('CHARACTER_OWNER_ONLY')
+    window.room.items[1]!.metadata['com.hirokizante.hexigraph/combat'] = { version: 99 }
+    window.ignoreUpdates = ['d']
+  })
+  await panel.getByText('Apply preset').click()
+  const rows = panel.getByRole('listitem')
+  await expect(rows.nth(0)).toContainText('Applied Bandit 1')
+  await expect(rows.nth(1)).toContainText(/Skipped.*Unsupported/)
+  await expect(rows.nth(2)).toContainText(/Skipped.*Owner Only/)
+  await expect(rows.nth(3)).toContainText('Unconfirmed')
+  await expect(rows.nth(4)).toContainText('Applied Bandit 5')
+  await expect(rows.nth(5)).toContainText('Applied Bandit 6')
+  expect((await readCombatants(page)).map(s => s?.number)).toEqual([1, undefined, undefined, undefined, 5, 6])
+})
+
+test('a changed selection cannot redirect the group or advance numbering', async ({ page }) => {
+  const panel = await reviewScouts(page)
+  await page.evaluate(() => { window.room.selection = ['a', 'f'] })
+  await panel.getByText('Apply preset').click()
+  await expect(panel.getByRole('alert')).toContainText('Selection')
+  await expect(panel.getByRole('listitem')).toHaveCount(2)
+  expect(await page.evaluate(() => window.room.items)).toEqual(scouts)
+  expect(await page.evaluate(() => window.room.metadata)).toEqual({})
+})
+
+test('a stale numbering preview cannot overwrite another placement even after its token was removed', async ({ page }) => {
+  const panel = await reviewScouts(page)
+  await panel.getByText('Apply preset').click()
+  await expect(panel.getByRole('listitem').first()).toContainText('Applied')
+  const saved = await page.evaluate(() => window.room)
+  await page.reload()
+  await embedPanel(page, { ...saved, items: scouts })
+  await panel.getByText('Presets', { exact: true }).click()
+  await panel.getByRole('button', { name: 'Bandit NPC' }).click()
+  await expect(panel.getByRole('listitem').first()).toContainText('Bandit 7')
+  const newer = await page.evaluate(() => {
+    const counter = Object.values(window.room.metadata)[0] as { last: number, operation: string }
+    counter.last = 9
+    counter.operation = crypto.randomUUID()
+    return window.room.metadata
+  })
+  await panel.getByText('Apply preset').click()
+  await expect(panel.getByRole('alert')).toContainText(/numbering conflict/i)
+  expect(await page.evaluate(() => window.room.items)).toEqual(scouts)
+  expect(await page.evaluate(() => window.room.metadata)).toEqual(newer)
+})
+
+test('a racing placement with a duplicate number is flagged without exposing its name', async ({ page }) => {
+  const panel = await reviewScouts(page)
+  await page.evaluate(() => {
+    window.addEventListener('message', ({ data }) => {
+      if (data.id !== 'OBR_SCENE_ITEMS_UPDATE_ITEMS') return
+      const copy = structuredClone(window.room.items[0]!)
+      window.room.items.push({ ...copy, id: 'copy', visible: false, name: 'Ambush' })
+    })
+  })
+  await panel.getByText('Apply preset').click()
+  await expect(panel.getByRole('listitem').first()).toContainText(/Unconfirmed.*numbering conflict/i)
+  await expect(panel.getByRole('listitem').nth(1)).toContainText('Applied Bandit 2')
+  await expect(panel.locator('body')).not.toContainText('Ambush')
+})
+
+test('two presets in the same scene and the same preset in a new scene count separately', async ({ page }) => {
+  const panel = await saveScout(page, { ...room, items: scouts, role: 'GM' }, 'Bandit')
+  await panel.getByText('Apply preset').click()
+  await expect(panel.getByText('7 / 30')).toBeVisible()
+  await selectTokens(page, ['b'])
+  await fillStartingVitals(panel)
+  await panel.getByRole('button', { name: 'NPC', exact: true }).click()
+  await panel.getByText('Save as preset').click()
+  await panel.getByLabel('Preset name').fill('Raider')
+  await panel.getByText('Save preset').click()
+  await panel.getByRole('button', { name: 'Raider NPC' }).click()
+  await panel.getByText('Apply preset').click()
+  await expect(panel.getByText('7 / 30')).toBeVisible()
+  await selectTokens(page, ['c', 'd'])
+  await panel.getByText('Presets', { exact: true }).click()
+  await panel.getByRole('button', { name: 'Bandit NPC' }).click()
+  await panel.getByText('Apply preset').click()
+  await expect(panel.getByRole('listitem').last()).toContainText('Applied Bandit 3')
+  expect((await readCombatants(page)).slice(0, 4).map(s => s?.number)).toEqual([1, 1, 2, 3])
+  await page.reload()
+  await embedPanel(page, { ...room, items: scouts, role: 'GM', selection: ['e', 'f'] })
+  await panel.getByText('Presets', { exact: true }).click()
+  await panel.getByRole('button', { name: 'Bandit NPC' }).click()
+  await panel.getByText('Apply preset').click()
+  await expect(panel.getByRole('listitem').first()).toContainText('Applied Bandit 1')
+  expect((await readCombatants(page)).slice(4).map(s => s?.number)).toEqual([1, 2])
+})
+
+test('a selection change while reserving numbers stops placement before the token write', async ({ page }) => {
+  const panel = await reviewScouts(page)
+  await page.evaluate(() => {
+    window.addEventListener('message', ({ data }) => {
+      if (data.id === 'OBR_SCENE_SET_METADATA') window.room.selection = ['b', 'd']
+    })
+  })
+  await panel.getByText('Apply preset').click()
+  await expect(panel.getByRole('alert')).toContainText('Selection')
+  expect(await page.evaluate(() => window.room.items)).toEqual(scouts)
+})
+
+test('hiding a target during review removes its name and count, then fog removes the selection', async ({ page }) => {
+  const panel = await reviewScouts(page, { ...room, items: scouts })
+  await expect(panel.getByText('Apply preset')).toBeVisible()
+  await page.evaluate(() => {
+    const items = window.room.items
+    items[2]!.visible = false
+    document.querySelector('iframe')!.contentWindow!.postMessage({ id: 'OBR_SCENE_ITEMS_EVENT_CHANGE', data: { items } })
+  })
+  await expect(panel.locator('body')).not.toContainText(/Scout c|6 selected|Bandit 6/)
+  await expect(panel.getByRole('heading', { name: '5 selected' })).toBeVisible()
+  await page.evaluate(() => {
+    window.room.filled = true
+    document.querySelector('iframe')!.contentWindow!.postMessage({ id: 'OBR_SCENE_FOG_EVENT_CHANGE', data: { fog: { filled: true } } })
+  })
+  await expect(panel.getByRole('status')).toContainText(/fog/)
+  await expect(panel.locator('body')).not.toContainText(/Scout|selected|Bandit/)
+})

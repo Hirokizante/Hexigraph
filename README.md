@@ -2,7 +2,7 @@
 
 A combat inspector for [Divergence](https://github.com/Hirokizante/Grimoire) in Owlbear Rodeo. Select a character, preview damage across Mortal Wounds and keep track of its effects.
 
-**Early playtest.** The first build works with one selected token at a time. The [proposal](Hexigraph-Proposal.md) describes the larger project.
+**Early playtest.** Inspect one character or apply a preset to several selected tokens together. The [proposal](Hexigraph-Proposal.md) describes the larger project.
 
 ![Bandit 4 at seven HP with a twelve-damage preview and Corrosion](docs/bandit.png)
 
@@ -41,9 +41,11 @@ Hexigraph stores a versioned record under `com.hirokizante.hexigraph/combat` on 
 ## Reuse a combatant
 
 1. Select one editable character in Owlbear. Enter starting values or choose **Edit** on a tracked token. Choose **Save as preset**, give it a name and optionally enter a template and faction. **Save preset** stores the setup locally and leaves the token alone.
-2. On any map, select a visible character you can edit. Choose **Presets** and select a saved entry. Review its HP, temporary HP, Armor, Evasion and Mortal Wounds alongside any existing values. **Cancel** leaves the token untouched.
-3. Choose **Apply preset** or **Replace combatant**. Each placement starts with the saved vitals and wounds, without an NPC number or active statuses. Replacing a tracked combatant clears its previous number and effects. The Owlbear token keeps its name and artwork.
+2. Select one or more characters on the map. Choose **Presets** and select a saved entry. Review the proposed numbers, mixed values and any existing combatants that will be replaced. The panel explains skips for visible items. **Cancel** leaves the tokens and numbering untouched.
+3. Choose **Apply preset** or **Replace combatant**. Each placement gets independent vitals, wounds and an empty status list. Replacing a tracked combatant clears its previous number and effects. Owlbear keeps the token’s name and artwork. For a group, check the result next to each name. Inspect any unconfirmed token before retrying. Group placement has no group undo.
 4. Use **Edit preset** or **Delete preset** to manage the local copy. Placed combatants keep their own values, even across maps. A PC preset retains the same character identity across placements. An NPC preset creates a distinct character each time.
+
+**NPC numbering** starts at 1 for each preset in each scene. Place six Bandits and delete Bandit 2. Bandit 4 stays 4 and the next Bandit gets 7, even after reload. Hexigraph reserves the reviewed numbers in scene metadata before writing the tokens. A partial or interrupted placement can leave gaps. If numbering conflicts, check the affected tokens and reopen **Presets** for a fresh preview. Take turns placing the same preset. Owlbear cannot lock the scene counter and token writes together.
 
 Presets live in this browser's site storage. Clearing site data removes them, and switching devices or browser profiles leaves them behind. If storage is blocked or full, you can still use manual tracking. The standalone demo stays in memory and does not access the library.
 
@@ -77,4 +79,4 @@ The repository uses **Settings → Pages → GitHub Actions** as its publishing 
 
 ## Roadmap
 
-Map overlays, bulk presets and numbering, Grimoire imports, the status compendium and Carry Party remain on the roadmap.
+Map overlays, Grimoire imports, the status compendium and Carry Party remain on the roadmap.

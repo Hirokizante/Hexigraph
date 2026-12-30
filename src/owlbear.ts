@@ -1,44 +1,56 @@
 import OBR, { type Item } from '@owlbear-rodeo/sdk'
+import { applyPlacement, type Review } from './placement'
 import { inspect, isVisibleCharacter, writeDraft, type CombatRecord, type Target } from './tokens'
 
-async function playerRestriction(item: Item) {
-  const permissions = await OBR.room.getPermissions()
+function playerRestriction(item: Item, permissions: string[]) {
   if (!permissions.includes('CHARACTER_UPDATE')) return 'Character Update is off for players.'
   if (permissions.includes('CHARACTER_OWNER_ONLY') && item.createdUserId !== OBR.player.id) {
     return 'Owner Only limits edits to characters you created.'
   }
 }
 
-async function selectedId() {
-  if (!await OBR.scene.isReady()) throw new Error('Open a scene to inspect a character.')
-  const ids = await OBR.player.getSelection()
-  if (ids?.length !== 1 || !ids[0]) throw new Error('Select one character token on the map.')
-  return ids[0]
-}
-
 function hasFog(items: Item[]) {
   return items.some(item => item.layer === 'FOG' || item.type === 'WALL' || item.type === 'LIGHT')
 }
 
-async function readTarget() {
-  const id = await selectedId()
+async function readSelection() {
+  if (!await OBR.scene.isReady()) throw new Error('Open a scene to inspect a character.')
+  const ids = [...new Set(await OBR.player.getSelection())]
+  if (!ids.length) throw new Error('Select character tokens on the map.')
   const gm = await OBR.player.getRole() === 'GM'
   // The SDK has no per-player point-in-fog query. Fail closed across the scene.
-  const items = await OBR.scene.items.getItems(gm ? [id] : undefined)
+  const items = await OBR.scene.items.getItems(gm ? ids : undefined)
   if (!gm && (hasFog(items) || await OBR.scene.fog.getFilled() !== false)) {
     throw new Error('Player inspection is paused while fog may cover the scene.')
   }
-  const item = items.find(item => item.id === id)
-  if (!item) throw new Error('Select a character token on the map.')
-  const record = inspect(item)
-  const readOnlyReason = gm ? undefined : await playerRestriction(item)
-  return { id, record, gm, creator: item.createdUserId, name: item.name || 'Character', editable: !readOnlyReason, readOnlyReason }
+  const permissions = gm ? [] : await OBR.room.getPermissions()
+  const byId = new Map(items.map(item => [item.id, item]))
+  const targets: Target[] = []
+  for (const id of ids) {
+    const item = byId.get(id)
+    if (!item?.visible) continue
+    const name = item.name || 'Unnamed item'
+    let readOnlyReason = gm ? undefined : playerRestriction(item, permissions)
+    let record = null
+    try {
+      record = inspect(item)
+    } catch {
+      readOnlyReason = isVisibleCharacter(item) ? 'Unsupported Hexigraph data.' : 'Not a character image.'
+    }
+    targets.push({ id, name, creator: item.createdUserId, record, editable: !readOnlyReason, readOnlyReason })
+  }
+  if (!targets.length) throw new Error('Select character tokens on the map.')
+  return { targets, ids, gm }
 }
 
-export function watchSelection(show: (value: Target | string) => void, onSceneChange: () => void) {
+function sameIds(ids: string[], other: string[] = []) {
+  return ids.length === other.length && ids.every((id, i) => id === other[i])
+}
+
+export function watchSelection(show: (value: Target[] | string) => void, onSceneChange: () => void) {
   let refreshSequence = 0
   let accessVersion = 0
-  let active: Awaited<ReturnType<typeof readTarget>> | undefined
+  let active: Awaited<ReturnType<typeof readSelection>> | undefined
   let disposed = false
   const cleanup: Array<() => void> = []
 
@@ -52,10 +64,10 @@ export function watchSelection(show: (value: Target | string) => void, onSceneCh
   async function refresh() {
     const request = ++refreshSequence
     try {
-      const value = await readTarget()
+      const value = await readSelection()
       if (refreshSequence === request) {
         active = value
-        show(value)
+        show(value.targets)
       }
     } catch (error) {
       if (refreshSequence === request) clear(error instanceof Error ? error.message : 'Unable to read the scene.')
@@ -69,8 +81,9 @@ export function watchSelection(show: (value: Target | string) => void, onSceneCh
 
   async function save(target: Target, next: CombatRecord) {
     const initialAccess = accessVersion
-    const current = await readTarget()
-    if (!current.editable || current.id !== target.id || initialAccess !== accessVersion) {
+    const { targets } = await readSelection()
+    const current = targets[0]
+    if (targets.length !== 1 || !current?.editable || current.id !== target.id || initialAccess !== accessVersion) {
       throw new Error('Selection or permissions changed. Check the selected character.')
     }
     // Passing IDs gets a fresh draft. Reject host changes during the SDK round trip.
@@ -86,11 +99,28 @@ export function watchSelection(show: (value: Target | string) => void, onSceneCh
     }
   }
 
+  async function apply(review: Review) {
+    const initialAccess = accessVersion
+    const expected = active
+    function checkAccess() {
+      if (initialAccess !== accessVersion) throw new Error('Access changed. Review the selection.')
+    }
+    async function readCurrent() {
+      const selection = await readSelection()
+      checkAccess()
+      if (!expected || !sameIds(expected.ids, selection.ids) || expected.gm !== selection.gm) {
+        throw new Error('Selection or permissions changed. Review the selection.')
+      }
+      return new Map(selection.targets.map(target => [target.id, target]))
+    }
+    return applyPlacement(review, readCurrent, checkAccess)
+  }
+
   OBR.onReady(() => {
     if (disposed) return
     cleanup.push(
       OBR.player.onChange(({ selection, role }) => {
-        if (active && selection?.length === 1 && selection[0] === active.id &&
+        if (active && sameIds(active.ids, selection) &&
             role === (active.gm ? 'GM' : 'PLAYER')) return
         recheck()
       }),
@@ -102,13 +132,10 @@ export function watchSelection(show: (value: Target | string) => void, onSceneCh
       }),
       OBR.scene.fog.onChange(recheck),
       OBR.scene.items.onChange(items => {
-        if (active) {
-          const item = items.find(item => item.id === active?.id)
-          if (!isVisibleCharacter(item) ||
-              item.createdUserId !== active.creator || (!active.gm && hasFog(items))) {
-            clear('Checking visibility…')
-          }
-        }
+        if (active && ((!active.gm && hasFog(items)) || active.targets.some(target => {
+          const item = items.find(item => item.id === target.id)
+          return !item?.visible || item.createdUserId !== target.creator
+        }))) clear('Checking visibility…')
         void refresh()
       }),
     )
@@ -120,5 +147,5 @@ export function watchSelection(show: (value: Target | string) => void, onSceneCh
     accessVersion++
     cleanup.forEach(stop => stop())
   }
-  return { refresh, save, dispose }
+  return { refresh, save, apply, dispose }
 }
